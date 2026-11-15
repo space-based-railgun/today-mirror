@@ -1,0 +1,407 @@
+// ===== 今日镜 · 共享类型与 IPC 契约 =====
+// 主进程与渲染进程共用；渲染进程不得直接访问任何本地存储，一律走 IPC。
+
+/** 事件来源（7 类数据源） */
+export type SourceType = 'app' | 'file' | 'browser' | 'system' | 'clipboard' | 'screen' | 'chat'
+
+/** 统一事件：所有采集器输出此结构，summary 一律为已脱敏文本 */
+export interface UnifiedEvent {
+  id?: number
+  /** epoch ms */
+  ts: number
+  source: SourceType
+  /** 应用名 / 进程名 / 来源标签 */
+  app: string
+  windowTitle?: string
+  /** 对象：文件路径摘要、域名、事件 ID 等 */
+  object?: string
+  /** focus / modify / create / visit / error / warn / copy / ocr / chat */
+  action: string
+  summary: string
+  sensitive?: boolean
+  /** 用户空闲 ≥5 分钟（键盘鼠标无输入），不计入专注/时长统计 */
+  idle?: boolean
+  meta?: Record<string, string | number | boolean>
+}
+
+export type CategoryKey = 'appWindow' | 'files' | 'browser' | 'syslog' | 'clipboard' | 'ocr' | 'chat'
+
+/** 授权级别：未授权 / 仅今天 / 长期 */
+export type AuthLevel = 'none' | 'today' | 'permanent'
+
+export interface CategoryConfig {
+  enabled: boolean
+  auth: AuthLevel
+  /** 仅今天授权时的生效日期 YYYY-MM-DD */
+  authDate?: string
+}
+
+export type CategoryMap = Record<CategoryKey, CategoryConfig>
+
+export interface Exclusions {
+  apps: string[]
+  titles: string[]
+  domains: string[]
+  folders: string[]
+  clipboardKeywords: string[]
+}
+
+export interface AppConfig {
+  wizardDone: boolean
+  master: boolean
+  categories: CategoryMap
+  exclusions: Exclusions
+  /** 隐私时刻：epoch ms，0 表示未暂停 */
+  pauseUntil: number
+  dnd: { enabled: boolean; start: string; end: string }
+  /** 日报生成时间 HH:mm */
+  reportTime: string
+  /** 清理时间 HH:mm（次日） */
+  cleanupTime: string
+  /** 文件事件是否记录具体文件名（false 则只记 目录/*扩展名） */
+  fileShowNames: boolean
+  /** OCR 采样间隔（分钟） */
+  ocrIntervalMin: number
+  /** 日报导出目录（空 = 默认 userData/exports；可指向 E 盘等） */
+  exportDir?: string
+  chatExportPath?: string
+  highContrast: boolean
+  /** 可选本地模型（Ollama）：仅用于日报总结增强，失败自动回退规则版 */
+  ai?: { enabled: boolean; model: string }
+  /** 桌宠联动（鲸语 Live2D 桥接）：提醒上气泡、状态驱动行为；dock=用户拖放的气泡位置（null=自动避让） */
+  pet?: { enabled: boolean; dock?: { x: number; y: number } | null }
+}
+
+export type PrivacyState = 'on' | 'paused' | 'off'
+export type CollectorState = 'on' | 'off' | 'blocked'
+
+export interface AppSnapshot {
+  config: AppConfig
+  privacy: {
+    state: PrivacyState
+    pauseRemainMin?: number
+    dnd: boolean
+    collectorStates: Record<CategoryKey, CollectorState>
+  }
+  eventCountToday: number
+  hasReportToday: boolean
+  /** 当前数据目录（可能已重定向到其它盘） */
+  dataDir: string
+  version: string
+}
+
+export interface ReminderItem {
+  id: string
+  ts: number
+  kind: 'rest' | 'focus' | 'error' | 'privacy' | 'status' | 'digest' | 'task' | 'backup'
+  title: string
+  body: string
+  /** 具体解决办法（1–3 条） */
+  solutions?: string[]
+  /** 可执行动作：clear-clipboard / pause-15 */
+  actions?: string[]
+}
+
+export interface HighlightSet {
+  topApps: { app: string; minutes: number }[]
+  hotFiles: { name: string; count: number }[]
+  focusSegments: { app: string; start: number; end: number; minutes: number }[]
+  switchCount: number
+  errorCount: number
+  sensitiveCount: number
+  topDomains: { domain: string; count: number }[]
+  topics: { topic: string; count: number }[]
+  eventCount: number
+  firstTs: number
+  lastTs: number
+  activeHistogram: number[] // 24 桶，每桶活跃秒数
+  /** 各来源事件数（统计图表用） */
+  sourceCounts: Record<SourceType, number>
+}
+
+export interface ProfileDay {
+  date: string
+  activeMinutes: number
+  topApps: { app: string; minutes: number }[]
+  topTopics: { topic: string; count: number }[]
+  focusMinutes: number
+  switchCount: number
+  peakHour: number
+  /** 24 桶活跃秒数（周热力图用） */
+  activeHistogram?: number[]
+  /** 当天任务完成情况（行动层反馈） */
+  taskDone?: number
+  taskTotal?: number
+  commCount?: number
+}
+
+export interface ProfileData {
+  updatedAt: number
+  days: ProfileDay[]
+  insights: string[]
+  totals: { daysTracked: number; activeHours: number; topAppsOverall: { app: string; minutes: number }[] }
+}
+
+export interface HotspotItem {
+  title: string
+  url: string
+  source: string
+  sourceKind: 'politics' | 'tech' | 'general'
+  /** 原始热度（如浏览量），无则按排名 */
+  heat?: number
+  rank: number
+  /** 一句话概述（抽取式） */
+  summary: string
+  fetchedAt: number
+}
+
+export interface HotspotSnapshot {
+  fetchedAt: number
+  items: HotspotItem[]
+  failedSources: { source: string; error: string }[]
+  /** 每源健康状态（本次抓取） */
+  sourceStats?: Array<{ name: string; kind: string; ok: boolean; count: number; error?: string }>
+}
+
+export interface ReportSection {
+  key: string
+  title: string
+  type: 'text' | 'list' | 'timeline' | 'kv' | 'hotspots'
+  text?: string
+  items?: { label: string; value?: string; sub?: string; ts?: number }[]
+}
+
+export interface ReportData {
+  day: string
+  createdAt: number
+  oneLiner: string
+  sections: ReportSection[]
+  /** 导出用 Markdown 全文 */
+  md: string
+}
+
+/** 聊天导出解析结果（不保留原文，仅统计） */
+export interface ChatParseResult {
+  total: number
+  activeDays: number
+  byDayTop: { date: string; count: number }[]
+  hours: number[]
+  peakHour: number
+  topWords: string[]
+  sample: string[]
+}
+
+// ---------- 任务 / 计划 / 搜索 ----------
+
+export type TaskStatus = 'open' | 'done' | 'dismissed'
+export type TaskSource = 'auto' | 'manual'
+
+export interface TaskItem {
+  id: number
+  day: string
+  title: string
+  status: TaskStatus
+  source: TaskSource
+  createdAt: number
+  doneAt?: number
+  /** 到点提醒时间 HH:mm（当天） */
+  remindAt?: string
+  /** 已提醒的日期（防重复） */
+  notifiedDay?: string
+}
+
+export interface PlanSlot {
+  /** HH:mm */
+  start: string
+  end: string
+  title: string
+  taskId?: number
+}
+
+export interface PlanData {
+  day: string
+  createdAt: number
+  slots: PlanSlot[]
+}
+
+export interface SearchResultItem {
+  title: string
+  url: string
+  snippet: string
+}
+
+export interface ChatTurn {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface SearchSnapshot {
+  query: string
+  fetchedAt: number
+  engine: string
+  items: SearchResultItem[]
+  error?: string
+}
+
+// ---------- 分类元信息（向导 / 开关卡片共用文案） ----------
+export interface CategoryMeta {
+  name: string
+  icon: string
+  reads: string
+  why: string
+  stores: string
+  retention: string
+  frequency: string
+  /** 高危类：向导需二次确认 + 醒目提示 */
+  risk?: boolean
+}
+
+export const CATEGORY_META: Record<CategoryKey, CategoryMeta> = {
+  appWindow: {
+    name: '应用使用与窗口切换',
+    icon: '🪟',
+    reads: '当前前台应用名称、窗口标题（每 2.5 秒轮询）',
+    why: '统计你把时间花在哪些应用、专注与切换节奏',
+    stores: '应用名、窗口标题（脱敏后）与时间段',
+    retention: '原始记录次日清理，仅保留脱敏摘要',
+    frequency: '2.5 秒一次（仅变化时记录）'
+  },
+  files: {
+    name: '文件新建/修改',
+    icon: '📁',
+    reads: '桌面/文档/下载目录中文件的创建与修改事件',
+    why: '发现反复打磨的文档与工作产出',
+    stores: '路径摘要与扩展名（可隐藏具体文件名）',
+    retention: '原始记录次日清理，仅保留脱敏摘要',
+    frequency: '实时监听（写入稳定后记录）'
+  },
+  browser: {
+    name: '浏览器历史',
+    icon: '🌐',
+    reads: 'Edge/Chrome 历史库的只读副本（新增访问）',
+    why: '总结信息兴趣主题与查阅习惯',
+    stores: '标题、域名、时间；不保存页面内容',
+    retention: '原始记录次日清理，仅保留脱敏摘要',
+    frequency: '每 5 分钟增量查询'
+  },
+  syslog: {
+    name: 'Windows 系统日志',
+    icon: '🛠️',
+    reads: '系统/应用程序日志中的错误与警告事件',
+    why: '发现卡顿、崩溃、磁盘异常等技术问题',
+    stores: '事件来源、ID、级别与消息首行（脱敏后）',
+    retention: '原始记录次日清理，仅保留脱敏摘要',
+    frequency: '每 60 秒增量查询'
+  },
+  clipboard: {
+    name: '剪贴板',
+    icon: '📋',
+    reads: '复制文本的内容（检测敏感模式）',
+    why: '提醒你敏感信息（密码/卡号）进入剪贴板',
+    stores: '仅保留脱敏片段或「检测到敏感类型」，不留原文',
+    retention: '原始记录次日清理，仅保留脱敏摘要',
+    frequency: '每 2 秒轮询（变化时记录）'
+  },
+  ocr: {
+    name: '屏幕截图/OCR',
+    icon: '🖥️',
+    reads: '低频截取屏幕后本地 OCR，识别文字',
+    why: '把屏幕内容变成可检索的工作摘要',
+    stores: '仅保留脱敏短摘要；截图原图即时丢弃、不落盘',
+    retention: '原始记录次日清理，仅保留脱敏摘要',
+    frequency: '默认每 10 分钟 1 次',
+    risk: true
+  },
+  chat: {
+    name: '聊天记录',
+    icon: '💬',
+    reads: '你显式提供的聊天导出文件（txt/json/csv），不破解任何加密',
+    why: '统计沟通频次与时段，生成主题概述',
+    stores: '频次、时段、高频词；不保留聊天原文',
+    retention: '原始记录次日清理，仅保留脱敏摘要',
+    frequency: '手动导入解析',
+    risk: true
+  }
+}
+
+export const CATEGORY_ORDER: CategoryKey[] = ['appWindow', 'files', 'browser', 'syslog', 'clipboard', 'ocr', 'chat']
+
+// ---------- IPC 通道 ----------
+export const IPC = {
+  getState: 'get:state',
+  setMaster: 'set:master',
+  setCategory: 'set:category',
+  setPause: 'set:pause',
+  setExclusions: 'set:exclusions',
+  setDnd: 'set:dnd',
+  setGeneral: 'set:general',
+  petTestBubble: 'pet:test-bubble',
+  getTimeline: 'get:timeline',
+  getHighlights: 'get:highlights',
+  getProfile: 'get:profile',
+  getExternalHotspots: 'get:external-hotspots',
+  generateReport: 'report:generate',
+  getReport: 'report:get',
+  exportReport: 'report:export',
+  runCleanup: 'data:cleanup-now',
+  deleteToday: 'data:delete-today',
+  resetProfile: 'data:reset-profile',
+  clearSummaries: 'data:clear-summaries',
+  parseChat: 'chat:parse',
+  chooseDir: 'dialog:choose-dir',
+  dataMigrate: 'data:migrate',
+  tasksList: 'tasks:list',
+  tasksAdd: 'tasks:add',
+  tasksSetStatus: 'tasks:set-status',
+  tasksSetRemind: 'tasks:set-remind',
+  tasksTop3: 'tasks:top3',
+  tasksSweep: 'tasks:sweep',
+  tasksExtract: 'tasks:extract',
+  planGet: 'plan:get',
+  planGenerate: 'plan:generate',
+  searchRun: 'search:run',
+  chatAsk: 'chat:ask',
+  chatChunk: 'chat:chunk',
+  chatDone: 'chat:done',
+  chatStop: 'chat:stop',
+  getChats: 'chat:history',
+  aiStatus: 'ai:status',
+  getAudit: 'audit:tail',
+  getReminders: 'reminders:get',
+  dismissReminder: 'reminders:dismiss',
+  reminderAction: 'reminders:action',
+  openExternal: 'shell:open-external',
+  chooseFile: 'dialog:choose-file',
+  pushEvents: 'push:events',
+  pushState: 'push:state',
+  pushReminders: 'push:reminders'
+} as const
+
+// ---------- 默认配置 ----------
+export function defaultConfig(): AppConfig {
+  const categories = {} as CategoryMap
+  for (const k of CATEGORY_ORDER) categories[k] = { enabled: false, auth: 'none' }
+  return {
+    wizardDone: false,
+    master: false,
+    categories,
+    exclusions: {
+      apps: ['1password', 'bitwarden', 'keepass'],
+      titles: [],
+      domains: [],
+      folders: [],
+      clipboardKeywords: []
+    },
+    pauseUntil: 0,
+    dnd: { enabled: true, start: '22:30', end: '08:00' },
+    reportTime: '22:00',
+    cleanupTime: '00:10',
+    fileShowNames: true,
+    ocrIntervalMin: 10,
+    highContrast: false,
+    ai: { enabled: false, model: '' },
+    pet: { enabled: true }
+  }
+}
+
+export const APP_VERSION = '0.1.0'

@@ -1,0 +1,83 @@
+// 渲染进程桥：contextBridge 暴露类型化 API；sandbox 模式下只允许 ipcRenderer
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { IPC } from '../../shared/types'
+
+function subscribe(channel: string, cb: (...args: unknown[]) => void): () => void {
+  const listener = (_e: IpcRendererEvent, ...args: unknown[]) => cb(...args)
+  ipcRenderer.on(channel, listener)
+  return () => {
+    ipcRenderer.removeListener(channel, listener)
+  }
+}
+
+const api = {
+  // 状态与开关
+  getState: () => ipcRenderer.invoke(IPC.getState),
+  setMaster: (on: boolean) => ipcRenderer.invoke(IPC.setMaster, on),
+  setCategory: (key: string, patch: { enabled?: boolean; auth?: 'none' | 'today' | 'permanent' }) =>
+    ipcRenderer.invoke(IPC.setCategory, key, patch),
+  setPause: (minutes: number) => ipcRenderer.invoke(IPC.setPause, minutes),
+  setExclusions: (patch: Record<string, string[]>) => ipcRenderer.invoke(IPC.setExclusions, patch),
+  setDnd: (patch: { enabled?: boolean; start?: string; end?: string }) => ipcRenderer.invoke(IPC.setDnd, patch),
+  setGeneral: (patch: Record<string, unknown>) => ipcRenderer.invoke(IPC.setGeneral, patch),
+  petTestBubble: () => ipcRenderer.invoke(IPC.petTestBubble) as Promise<boolean>,
+
+  // 数据视图
+  getTimeline: () => ipcRenderer.invoke(IPC.getTimeline),
+  getHighlights: () => ipcRenderer.invoke(IPC.getHighlights),
+  getProfile: () => ipcRenderer.invoke(IPC.getProfile),
+  getExternalHotspots: (force?: boolean) => ipcRenderer.invoke(IPC.getExternalHotspots, force),
+
+  // 日报
+  generateReport: (day?: string) => ipcRenderer.invoke(IPC.generateReport, day),
+  getReport: (day?: string) => ipcRenderer.invoke(IPC.getReport, day),
+  exportReport: (day: string, format: 'md' | 'pdf') => ipcRenderer.invoke(IPC.exportReport, day, format),
+  aiStatus: () => ipcRenderer.invoke(IPC.aiStatus),
+
+  // 数据管理
+  runCleanup: () => ipcRenderer.invoke(IPC.runCleanup),
+  deleteToday: () => ipcRenderer.invoke(IPC.deleteToday),
+  resetProfile: () => ipcRenderer.invoke(IPC.resetProfile),
+  clearSummaries: () => ipcRenderer.invoke(IPC.clearSummaries),
+
+  // 聊天导出 / 审计 / 提醒
+  parseChat: (filePath: string) => ipcRenderer.invoke(IPC.parseChat, filePath),
+
+  // 任务 / 计划 / 搜索
+  tasksList: (day?: string) => ipcRenderer.invoke(IPC.tasksList, day),
+  tasksAdd: (title: string) => ipcRenderer.invoke(IPC.tasksAdd, title),
+  tasksSetStatus: (id: number, status: 'open' | 'done' | 'dismissed') => ipcRenderer.invoke(IPC.tasksSetStatus, id, status),
+  tasksSetRemind: (id: number, hm: string | null) => ipcRenderer.invoke(IPC.tasksSetRemind, id, hm),
+  tasksTop3: (day?: string) => ipcRenderer.invoke(IPC.tasksTop3, day),
+  tasksSweep: () => ipcRenderer.invoke(IPC.tasksSweep),
+  tasksExtract: () => ipcRenderer.invoke(IPC.tasksExtract),
+  planGet: (day?: string) => ipcRenderer.invoke(IPC.planGet, day),
+  planGenerate: (day?: string) => ipcRenderer.invoke(IPC.planGenerate, day),
+  searchRun: (query: string) => ipcRenderer.invoke(IPC.searchRun, query),
+  chatAsk: (query: string, history: Array<{ role: 'user' | 'assistant'; content: string }>) =>
+    ipcRenderer.invoke(IPC.chatAsk, query, history),
+  chatStop: (requestId: string) => ipcRenderer.invoke(IPC.chatStop, requestId),
+  getChats: (day?: string) => ipcRenderer.invoke(IPC.getChats, day),
+  onChatChunk: (cb: (p: { requestId: string; delta?: string }) => void) => subscribe(IPC.chatChunk, cb as (...args: unknown[]) => void),
+  onChatDone: (cb: (p: { requestId: string; answer?: string; ok?: boolean }) => void) => subscribe(IPC.chatDone, cb as (...args: unknown[]) => void),
+
+  getAudit: () => ipcRenderer.invoke(IPC.getAudit),
+  getReminders: () => ipcRenderer.invoke(IPC.getReminders),
+  dismissReminder: (id: string) => ipcRenderer.invoke(IPC.dismissReminder, id),
+  reminderAction: (action: string) => ipcRenderer.invoke(IPC.reminderAction, action),
+
+  // 系统
+  openExternal: (url: string) => ipcRenderer.invoke(IPC.openExternal, url),
+  chooseFile: () => ipcRenderer.invoke(IPC.chooseFile),
+  chooseDir: () => ipcRenderer.invoke(IPC.chooseDir),
+  dataMigrate: (target: string) => ipcRenderer.invoke(IPC.dataMigrate, target),
+
+  // 推送订阅
+  onEvents: (cb: (events: unknown[]) => void) => subscribe(IPC.pushEvents, cb as (...args: unknown[]) => void),
+  onState: (cb: (state: unknown) => void) => subscribe(IPC.pushState, cb as (...args: unknown[]) => void),
+  onReminders: (cb: (r: unknown) => void) => subscribe(IPC.pushReminders, cb as (...args: unknown[]) => void)
+}
+
+contextBridge.exposeInMainWorld('today', api)
+
+export type TodayApi = typeof api

@@ -1,0 +1,194 @@
+/* ===== 基础层：全局布局 / 背景氛围 / 滚动条 ===== */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--text);
+  background:
+    radial-gradient(1100px 700px at 85% -10%, rgba(167, 139, 250, 0.13), transparent 60%),
+    radial-gradient(900px 650px at -10% 110%, rgba(34, 211, 238, 0.11), transparent 60%),
+    linear-gradient(180deg, var(--bg1) 0%, var(--bg0) 100%);
+  overflow: hidden;
+  user-select: none;
+}
+
+/* 细线网格层 */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(0deg, rgba(148, 163, 184, 0.045) 0 1px, transparent 1px 44px),
+    repeating-linear-gradient(90deg, rgba(148, 163, 184, 0.045) 0 1px, transparent 1px 44px);
+  mask-image: radial-gradient(ellipse at 50% 40%, rgba(0, 0, 0, 0.9), transparent 85%);
+}
+
+/* 扫描线微动效 */
+body::after {
+  content: '';
+  position: fixed;
+  left: 0;
+  right: 0;
+  height: 140px;
+  top: -140px;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(103, 232, 249, 0.035), transparent);
+  animation: scan 9s linear infinite;
+}
+
+@keyframes scan {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(calc(100vh + 280px)); }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(103, 232, 249, 0.18);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(103, 232, 249, 0.32);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: rgba(20, 32, 62, 0.6);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  transition: all 0.15s ease;
+}
+button:hover {
+  border-color: var(--border-strong);
+  background: rgba(30, 46, 88, 0.75);
+  box-shadow: var(--glow-cyan);
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 1.5px solid var(--cyan);
+  outline-offset: 1px;
+}
+
+button.primary {
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.2), rgba(167, 139, 250, 0.2));
+  border-color: var(--border-strong);
+  font-weight: 600;
+}
+button.danger {
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fca5a5;
+}
+button.danger:hover {
+  background: rgba(120, 40, 40, 0.4);
+  box-shadow: 0 0 16px rgba(248, 113, 113, 0.2);
+}
+
+input,
+select {
+  background: rgba(10, 18, 36, 0.8);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-family: inherit;
+}
+
+a {
+  color: var(--cyan);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.view-area {
+  flex: 1;
+  overflow: hidden;
+  padding: 14px 16px 16px;
+}
+
+.view-scroll {
+  height: 100%;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+/* ===== 自绘悬停提示（替代原生 title：原生在 Electron 里延迟大、样式差、常不出现） ===== */
+.app-shell [title]:hover {
+  position: relative;
+}
+.app-shell [title]:hover::after {
+  content: attr(title);
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  background: rgba(8, 14, 30, 0.96);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.55;
+  padding: 6px 10px;
+  border-radius: 8px;
+  white-space: pre-wrap;
+  max-width: min(380px, 60vw);
+  width: max-content;
+  z-index: 999;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+/* 靠右的元素（右栏条形/chips/任务行忽略按钮）：提示右对齐，避免溢出卡片 */
+.app-shell .bar-row[title]:hover::after,
+.app-shell .hot-item[title]:hover::after,
+.app-shell .task-row .x[title]:hover::after,
+.app-shell .switch-row[title]:hover::after {
+  left: auto;
+  right: 0;
+}
+/* 时间轴行贴近底部，提示改到上方 */
+.app-shell .tl-row[title]:hover::after {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: 24px;
+}
+/* 输入控件不支持伪元素，屏蔽误显示 */
+.app-shell input[title]:hover::after,
+.app-shell select[title]:hover::after,
+.app-shell textarea[title]:hover::after {
+  content: none;
+}

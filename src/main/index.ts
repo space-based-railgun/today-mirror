@@ -1,0 +1,514 @@
+// 今日镜 · 主进程入口：窗口 / 托盘隐私灯 / IPC / 服务装配
+import { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage, clipboard, powerMonitor } from 'electron'
+import * as path from 'node:path'
+import { IPC, APP_VERSION, type AppSnapshot, type AuthLevel, type CategoryKey, type UnifiedEvent } from '../../shared/types'
+import { initAudit, tailAudit, audit } from './services/audit'
+import { initCrypto, isCryptoFallback } from './services/crypto'
+import { initConfig, getConfig, isDndNow, privacyState, setMaster, setCategory, setPause, setExclusions, setDnd, setGeneral, todayStr } from './services/config'
+import { openStore, closeStore, insertRawEvent, getRawEvents, getRawEventsRange, countRawEvents, getReport, deleteDayData, clearAllSummaries, listTasks, getPlan, getChats } from './services/store'
+import { extractTasksForToday, addManualTask, setTaskRemind, pickTop3Tasks, autoStaleSweep, invalidateTop3 } from './services/tasks'
+import { buildPlan } from './services/plan'
+import { runSearch } from './services/search'
+import { setTaskStatus } from './services/store'
+import { SensorManager } from './services/sensors'
+import { computeHighlights } from './services/highlights'
+import { currentProfile, resetProfileNow } from './services/profile'
+import { generateReport, exportReportMd, exportReportPdf, reportExists } from './services/report'
+import { fetchExternalHotspots, getExternalSnapshot } from './services/hotspots'
+import { reminders } from './services/reminders'
+import { startScheduler, stopScheduler, cleanupNow, maybeMorningBriefing } from './services/scheduler'
+import { petCelebrate, petAvailablePublic } from './services/petBridge'
+import { petShowBubble } from './services/petBubble'
+import { iconPng, TRAY_COLORS } from './services/icons'
+import { parseChatExport, chatEventsFromParse } from './services/sensors/chatAdapter'
+import { ollamaStatus, chatAskStream, abortChat } from './services/ai'
+import { dayBounds } from './services/time'
+import { randomUUID } from 'node:crypto'
+import { initDataDir, getCurrentDataDir, migrateDataDir } from './services/dataDir'
+
+let win: BrowserWindow | null = null
+let tray: Tray | null = null
+let manager: SensorManager | null = null
+let quitting = false
+
+const isDev = !!process.env['VITE_DEV_SERVER_URL']
+
+// 防瞬态字形图集损坏（曾出现整行中文显示为错误汉字、重启自愈）：
+// 禁用 GPU 着色器磁盘缓存，代价是每次启动重编译着色器（毫秒级）
+app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
+
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => showWindow())
+}
+
+// 数据目录重定向：读取原始默认目录下的指针文件（app ready 前生效）
+const defaultUserDataDir = app.getPath('userData')
+const dataDirInfo = initDataDir(defaultUserDataDir)
+if (dataDirInfo.redirected) {
+  app.setPath('userData', dataDirInfo.dir)
+  app.setPath('cache', path.join(dataDirInfo.dir, 'Cache'))
+}
+
+function showWindow(): void {
+  if (!win) createWindow()
+  else {
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  }
+}
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1440,
+    height: 920,
+    minWidth: 1120,
+    minHeight: 720,
+    show: false,
+    backgroundColor: '#05070f',
+    title: '今日镜 · AI 只读监控助手',
+    icon: nativeImage.createFromBuffer(iconPng(64, [34, 211, 238])),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+  win.once('ready-to-show', () => win?.show())
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  // 关闭 → 最小化到托盘（托盘常驻应用）
+  win.on('close', (e) => {
+    if (!quitting) {
+      e.preventDefault()
+      win?.hide()
+    }
+  })
+  if (isDev) {
+    void win.loadURL(process.env['VITE_DEV_SERVER_URL'] as string)
+  } else {
+    void win.loadFile(path.join(__dirname, '../renderer/index.html'))
+  }
+}
+
+// ---------- 托盘 ----------
+
+let trayIcons: { on: Electron.NativeImage; paused: Electron.NativeImage; off: Electron.NativeImage } | null = null
+
+function ensureTrayIcons(): void {
+  if (trayIcons) return
+  trayIcons = {
+    on: nativeImage.createFromBuffer(iconPng(16, TRAY_COLORS.on)),
+    paused: nativeImage.createFromBuffer(iconPng(16, TRAY_COLORS.paused)),
+    off: nativeImage.createFromBuffer(iconPng(16, TRAY_COLORS.off))
+  }
+}
+
+function updateTray(): void {
+  if (!tray || !manager) return
+  ensureTrayIcons()
+  const state = privacyState()
+  const icon = state === 'on' ? trayIcons!.on : state === 'paused' ? trayIcons!.paused : trayIcons!.off
+  tray.setImage(icon)
+  const label = state === 'on' ? '采集运行中' : state === 'paused' ? '已暂停' : '已总关闭'
+  tray.setToolTip(`今日镜 — ${label}（本机处理 · 不上传云端）`)
+}
+
+function buildTray(): void {
+  ensureTrayIcons()
+  tray = new Tray(trayIcons!.off)
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: '打开驾驶舱', click: () => showWindow() },
+      { type: 'separator' },
+      { label: '暂停 15 分钟', click: () => doPause(15) },
+      { label: '暂停 30 分钟', click: () => doPause(30) },
+      { label: '暂停 60 分钟', click: () => doPause(60) },
+      { label: '恢复采集', click: () => doPause(0) },
+      { type: 'separator' },
+      { label: '立即生成日报', click: () => { void generateReport(todayStr()).then(() => pushRemindersNow()) } },
+      { type: 'separator' },
+      { label: '退出', click: () => app.quit() }
+    ])
+  )
+  tray.on('click', () => showWindow())
+  updateTray()
+}
+
+function doPause(minutes: number): void {
+  setPause(minutes)
+  manager?.sync()
+  notifyStateChange()
+}
+
+// ---------- 状态推送 ----------
+
+let pushStateTimer: NodeJS.Timeout | null = null
+
+function buildSnapshot(): AppSnapshot {
+  const cfg = getConfig()
+  const state = privacyState()
+  const day = todayStr()
+  return {
+    config: cfg,
+    privacy: {
+      state,
+      pauseRemainMin: state === 'paused' ? Math.max(1, Math.ceil((cfg.pauseUntil - Date.now()) / 60000)) : undefined,
+      dnd: isDndNow(),
+      collectorStates: manager ? manager.states() : ({} as never)
+    },
+    eventCountToday: countRawEvents(day),
+    hasReportToday: reportExists(day),
+    dataDir: getCurrentDataDir(),
+    version: APP_VERSION
+  }
+}
+
+function pushState(): void {
+  if (win && !win.isDestroyed()) win.webContents.send(IPC.pushState, buildSnapshot())
+}
+
+function notifyStateChange(): void {
+  updateTray()
+  if (pushStateTimer) return
+  pushStateTimer = setTimeout(() => {
+    pushStateTimer = null
+    pushState()
+  }, 200)
+}
+
+function pushRemindersNow(): void {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send(IPC.pushReminders, reminders.list())
+  }
+}
+
+// ---------- IPC ----------
+
+function registerIpc(): void {
+  ipcMain.handle(IPC.getState, () => buildSnapshot())
+
+  ipcMain.handle(IPC.setMaster, (_e, on: boolean) => {
+    setMaster(!!on)
+    manager?.sync()
+    notifyStateChange()
+    return buildSnapshot()
+  })
+
+  ipcMain.handle(IPC.setCategory, (_e, key: CategoryKey, patch: { enabled?: boolean; auth?: AuthLevel }) => {
+    if (!key) return buildSnapshot()
+    setCategory(key, patch ?? {})
+    manager?.sync()
+    notifyStateChange()
+    // 聊天是「导入解析」型：开启但还没给导出文件时，主动引导
+    if (key === 'chat' && getConfig().categories.chat.enabled && !getConfig().chatExportPath) {
+      reminders.push({
+        kind: 'status',
+        title: '聊天记录需要导出文件',
+        body: '聊天记录不会自动采集，需要你显式提供导出文件。',
+        solutions: [
+          '去「设置 → 聊天记录适配器」点「选择导出文件并解析」',
+          '支持 txt / json / csv 导出；文件由你手动创建，本应用不破解任何应用加密'
+        ]
+      })
+    }
+    return buildSnapshot()
+  })
+
+  ipcMain.handle(IPC.setPause, (_e, minutes: number) => {
+    setPause(Number(minutes) || 0)
+    manager?.sync()
+    notifyStateChange()
+    return buildSnapshot()
+  })
+
+  ipcMain.handle(IPC.setExclusions, (_e, patch: Record<string, string[]>) => {
+    setExclusions(patch)
+    notifyStateChange()
+    return buildSnapshot()
+  })
+
+  ipcMain.handle(IPC.setDnd, (_e, patch: { enabled?: boolean; start?: string; end?: string }) => {
+    setDnd(patch)
+    notifyStateChange()
+    return buildSnapshot()
+  })
+
+  ipcMain.handle(IPC.setGeneral, (_e, patch: Record<string, unknown>) => {
+    setGeneral(patch as Parameters<typeof setGeneral>[0])
+    notifyStateChange()
+    return buildSnapshot()
+  })
+
+  ipcMain.handle(IPC.getTimeline, () => getRawEvents(todayStr(), 300))
+
+  ipcMain.handle(IPC.getHighlights, () => {
+    const day = todayStr()
+    const [f, t] = dayBounds(day)
+    return computeHighlights(getRawEventsRange(day, f, t))
+  })
+
+  ipcMain.handle(IPC.getProfile, () => currentProfile())
+
+  ipcMain.handle(IPC.getExternalHotspots, async (_e, force?: boolean) => {
+    if (force) return fetchExternalHotspots()
+    return getExternalSnapshot()
+  })
+
+  ipcMain.handle(IPC.generateReport, async (_e, day?: string) => generateReport(day ?? todayStr()))
+
+  ipcMain.handle(IPC.getReport, (_e, day?: string) => getReport(day ?? todayStr()))
+
+  ipcMain.handle(IPC.exportReport, async (_e, day: string, format: 'md' | 'pdf') => {
+    const r = getReport(day) ?? (await generateReport(day))
+    return format === 'pdf' ? exportReportPdf(day, r.md) : exportReportMd(day, r.md)
+  })
+
+  ipcMain.handle(IPC.aiStatus, () => ollamaStatus())
+
+  ipcMain.handle(IPC.getChats, (_e, day?: string) => getChats(day ?? todayStr()))
+
+  ipcMain.handle(IPC.chatAsk, (_e, query: string, history: Array<{ role: 'user' | 'assistant'; content: string }>) => {
+    const requestId = randomUUID()
+    const send = (p: { delta?: string; answer?: string; ok?: boolean }) => {
+      if (win && !win.isDestroyed()) {
+        win.webContents.send(IPC.chatChunk, { requestId, delta: p.delta })
+        if (p.answer !== undefined) win.webContents.send(IPC.chatDone, { requestId, answer: p.answer, ok: p.ok })
+      }
+    }
+    const hist = Array.isArray(history)
+      ? history
+          .filter((h) => h && (h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string')
+          .slice(-6)
+          .map((h) => ({ role: h.role, content: String(h.content).slice(0, 600) }))
+      : []
+    void chatAskStream({ requestId, query: String(query ?? ''), history: hist, send })
+    return { requestId }
+  })
+
+  ipcMain.handle(IPC.chatStop, (_e, requestId: string) => {
+    abortChat(String(requestId ?? ''))
+    return true
+  })
+
+  ipcMain.handle(IPC.runCleanup, () => {
+    const res = cleanupNow()
+    notifyStateChange()
+    return res
+  })
+
+  ipcMain.handle(IPC.deleteToday, () => {
+    deleteDayData(todayStr())
+    audit('data:delete-today', { day: todayStr() })
+    notifyStateChange()
+    return true
+  })
+
+  ipcMain.handle(IPC.resetProfile, () => {
+    resetProfileNow()
+    return true
+  })
+
+  ipcMain.handle(IPC.clearSummaries, () => {
+    clearAllSummaries()
+    audit('data:clear-summaries', {})
+    notifyStateChange()
+    return true
+  })
+
+  ipcMain.handle(IPC.parseChat, (_e, filePath: string) => {
+    const result = parseChatExport(filePath)
+    for (const ev of chatEventsFromParse(filePath, result)) insertRawEvent(ev)
+    setGeneral({ chatExportPath: filePath })
+    manager?.sync()
+    notifyStateChange()
+    return result
+  })
+
+  ipcMain.handle(IPC.getAudit, () => tailAudit(150))
+  ipcMain.handle(IPC.getReminders, () => reminders.list())
+  ipcMain.handle(IPC.dismissReminder, (_e, id: string) => {
+    reminders.dismiss(id)
+    return true
+  })
+
+  ipcMain.handle(IPC.openExternal, (_e, url: string) => {
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url)
+    return true
+  })
+
+  ipcMain.handle(IPC.chooseFile, async () => {
+    if (!win) return null
+    const res = await dialog.showOpenDialog(win, {
+      title: '选择聊天导出文件（显式授权，只读解析）',
+      properties: ['openFile'],
+      filters: [
+        { name: '聊天导出文件', extensions: ['txt', 'json', 'csv'] },
+        { name: '全部文件', extensions: ['*'] }
+      ]
+    })
+    return res.canceled ? null : res.filePaths[0]
+  })
+
+  // ---- 任务 / 计划 / 搜索 ----
+  ipcMain.handle(IPC.tasksList, (_e, day?: string) => listTasks(day ?? todayStr()))
+  ipcMain.handle(IPC.tasksAdd, (_e, title: string) => addManualTask(todayStr(), String(title ?? '')))
+  ipcMain.handle(IPC.tasksSetStatus, (_e, id: number, status: 'open' | 'done' | 'dismissed') => {
+    const t = listTasks(todayStr(), true).find((x) => x.id === Number(id))
+    setTaskStatus(Number(id), status)
+    invalidateTop3()
+    // 行动层闭环：任务完成 → 桌宠庆祝气泡
+    if (status === 'done' && t) petCelebrate(t.title)
+    return true
+  })
+  ipcMain.handle(IPC.tasksTop3, (_e, day?: string) => pickTop3Tasks(day ?? todayStr()))
+  // 桌宠联测：直发一条气泡（走 pet.enabled 闸门，绕过类型冷却），返回桌宠是否在线（离线时 petShowBubble 静默跳过）
+  ipcMain.handle(IPC.petTestBubble, () => {
+    const online = petAvailablePublic()
+    if (online) petShowBubble('联测气泡：今日镜 ↔ 鲸语链路正常 ✅', '今日镜 · 联测', 15000)
+    return online
+  })
+  ipcMain.handle(IPC.tasksSweep, () => {
+    const r = autoStaleSweep(todayStr())
+    notifyStateChange()
+    return r
+  })
+  ipcMain.handle(IPC.tasksSetRemind, (_e, id: number, hm: string | null) => {
+    setTaskRemind(Number(id), hm)
+    return true
+  })
+  ipcMain.handle(IPC.tasksExtract, () => extractTasksForToday())
+  ipcMain.handle(IPC.planGet, (_e, day?: string) => getPlan(day ?? todayStr()))
+  ipcMain.handle(IPC.planGenerate, (_e, day?: string) => buildPlan(day ?? todayStr()))
+  ipcMain.handle(IPC.searchRun, async (_e, query: string) => runSearch(String(query ?? '').slice(0, 120)))
+
+  // 提醒附带的一键动作
+  ipcMain.handle(IPC.reminderAction, (_e, action: string) => {
+    if (action === 'clear-clipboard') {
+      clipboard.clear()
+      audit('privacy:clipboard-cleared', {})
+      return true
+    }
+    if (action === 'pause-15') {
+      setPause(15)
+      manager?.sync()
+      notifyStateChange()
+      return true
+    }
+    return false
+  })
+
+  // 目录选择（导出目录 / 数据目录迁移）
+  ipcMain.handle(IPC.chooseDir, async () => {
+    if (!win) return null
+    const res = await dialog.showOpenDialog(win, { title: '选择目录', properties: ['openDirectory', 'createDirectory'] })
+    return res.canceled ? null : res.filePaths[0]
+  })
+
+  ipcMain.handle(IPC.dataMigrate, async (_e, target: string) => {
+    const t = String(target ?? '').trim()
+    if (!t || !win) return { ok: false, message: '目标为空或窗口未就绪' }
+    const confirmRes = await dialog.showMessageBox(win, {
+      type: 'warning',
+      title: '迁移数据目录',
+      message: `将把数据（数据库/配置/审计/密钥）复制到：\n${t}\n并写指针文件，重启后生效。继续？`,
+      buttons: ['取消', '迁移并重启'],
+      defaultId: 1,
+      cancelId: 0
+    })
+    if (confirmRes.response !== 1) return { ok: false, message: '已取消' }
+    const result = migrateDataDir(t, defaultUserDataDir, () => {
+      manager?.stopAll()
+      stopScheduler()
+      closeStore()
+    })
+    audit('data:migrate', { target: t, ok: result.ok, message: result.message })
+    await dialog.showMessageBox(win, {
+      type: result.ok ? 'info' : 'warning',
+      title: '迁移结果',
+      message: result.message,
+      detail: result.ok ? '应用即将退出，请用桌面快捷方式重新启动。' : ''
+    })
+    if (result.ok) {
+      quitting = true
+      app.exit(0)
+    }
+    return result
+  })
+}
+
+// ---------- 生命周期 ----------
+
+void app.whenReady()
+  .then(async () => {
+    try {
+      app.setAppUserModelId('com.todaymirror.prototype')
+  const userData = app.getPath('userData')
+  initAudit(userData)
+  const cryptoRes = initCrypto(userData)
+  if (cryptoRes.fallback) audit('crypto:dpapi-fallback', {})
+  initConfig(userData)
+  openStore(userData)
+
+  // 事件流：入库 → 提醒检测 → 推送 UI
+  manager = new SensorManager(
+    (events: UnifiedEvent[]) => {
+      for (const e of events) insertRawEvent(e)
+      reminders.observe(events)
+      if (win && !win.isDestroyed()) win.webContents.send(IPC.pushEvents, events)
+    },
+    () => notifyStateChange()
+  )
+  reminders.setNotifier((r, source) => {
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.pushReminders, r)
+    // 通知点击：打开驾驶舱直达内容
+    if (source === 'click') showWindow()
+    updateTray()
+  })
+  startScheduler()
+  // 晨间简报：解锁/唤醒时推送（05:00–12:00，每天一次）
+  powerMonitor.on('unlock-screen', () => maybeMorningBriefing('unlock'))
+  powerMonitor.on('resume', () => maybeMorningBriefing('resume'))
+  manager.sync()
+  registerIpc()
+  createWindow()
+  buildTray()
+  audit('app:start', { version: APP_VERSION, dpapi: cryptoRes.fallback ? 'fallback' : 'dpapi' })
+
+  if (isCryptoFallback()) {
+    setTimeout(() => {
+      reminders.push({
+        kind: 'status',
+        title: '加密降级提示',
+        body: 'DPAPI 不可用，已退化为机器特征派生密钥保护本地数据。'
+      })
+    }, 3000)
+  }
+  } catch (e) {
+    // 启动链路任何一步失败都要可见，绝不静默无窗运行
+    dialog.showErrorBox('今日镜启动失败', String((e as Error).stack ?? e).slice(0, 800))
+    app.exit(1)
+  }
+})
+
+app.on('before-quit', () => {
+  quitting = true
+  manager?.stopAll()
+  stopScheduler()
+  closeStore()
+  audit('app:quit', {})
+})
+
+// 托盘常驻：关窗不退出
+app.on('window-all-closed', () => {
+  /* 保持在托盘运行 */
+})
+
+app.on('activate', () => showWindow())

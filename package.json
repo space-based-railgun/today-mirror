@@ -1,0 +1,32 @@
+{
+  "name": "today-mirror",
+  "productName": "今日镜",
+  "version": "0.1.0",
+  "description": "今日镜 — AI 只读监控助手（本机原型）：只读采集当天活动，本机处理，生成日报与画像，不上传云端",
+  "main": "out/main/index.js",
+  "private": true,
+  "author": "local-prototype",
+  "license": "MIT",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "app": "electron .",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.3.2",
+    "electron-vite": "^6.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  },
+  "dependencies": {
+    "chokidar": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

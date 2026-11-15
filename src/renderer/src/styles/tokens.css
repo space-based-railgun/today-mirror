@@ -1,0 +1,45 @@
+/* ===== 今日镜 · 设计令牌（深空基底 + 青紫霓虹，低对比护眼） ===== */
+:root {
+  --bg0: #04060d;
+  --bg1: #0a1120;
+  --bg2: #0e1728;
+
+  --panel: rgba(15, 24, 46, 0.55);
+  --panel-hover: rgba(20, 31, 60, 0.72);
+  --panel-solid: #0e1830;
+  --border: rgba(103, 232, 249, 0.16);
+  --border-strong: rgba(103, 232, 249, 0.42);
+
+  --cyan: #22d3ee;
+  --cyan-soft: rgba(34, 211, 238, 0.14);
+  --violet: #a78bfa;
+  --violet-soft: rgba(167, 139, 250, 0.14);
+
+  --text: #d7e2ff;
+  --dim: #808db2;
+  --faint: #55617f;
+
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --bad: #f87171;
+
+  --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+  --sans: 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+
+  --glow-cyan: 0 0 16px rgba(34, 211, 238, 0.22);
+  --glow-violet: 0 0 16px rgba(167, 139, 250, 0.22);
+  --radius: 14px;
+}
+
+/* 高对比模式：关闭毛玻璃、提亮文字 */
+body.hc {
+  --panel: rgba(8, 14, 30, 0.94);
+  --text: #f2f7ff;
+  --dim: #b3c0e4;
+  --faint: #8a97bd;
+  --border: rgba(150, 220, 240, 0.4);
+  --border-strong: rgba(150, 220, 240, 0.75);
+}
+body.hc .glass {
+  backdrop-filter: none !important;
+}

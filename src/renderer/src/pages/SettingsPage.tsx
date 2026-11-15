@@ -1,0 +1,275 @@
+// 设置页：开关明细 / 排除名单 / 免打扰 / 数据管理 / 审计 / 聊天导出 / 隐私说明
+import { useEffect, useState } from 'react'
+import type { AppSnapshot, ChatParseResult, Exclusions } from '../../../../shared/types'
+import { CATEGORY_ORDER } from '../../../../shared/types'
+import { api } from '../api'
+import { useApp } from '../state'
+import { SwitchCard } from '../components/SwitchCards'
+
+type AuditEntry = { ts: number; action: string; detail: Record<string, unknown> }
+
+function TagEditor({ values, onChange, placeholder }: { values: string[]; onChange: (v: string[]) => void; placeholder: string }) {
+  const [draft, setDraft] = useState('')
+  const add = () => {
+    const v = draft.trim()
+    if (!v || values.includes(v)) return
+    onChange([...values, v])
+    setDraft('')
+  }
+  return (
+    <div className="tag-editor">
+      {values.map((v) => (
+        <span className="tag" key={v}>
+          {v}
+          <button onClick={() => onChange(values.filter((x) => x !== v))}>×</button>
+        </span>
+      ))}
+      <input
+        style={{ width: 180 }}
+        placeholder={placeholder}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') add() }}
+      />
+      <button onClick={add}>添加</button>
+    </div>
+  )
+}
+
+export function SettingsPage() {
+  const { snap, refresh } = useApp()
+  const [auditLog, setAuditLog] = useState<AuditEntry[]>([])
+  const [chatResult, setChatResult] = useState<ChatParseResult | null>(null)
+  const [confirmAction, setConfirmAction] = useState<string>('')
+  const [cleanupInfo, setCleanupInfo] = useState('')
+  const [modelDraft, setModelDraft] = useState('')
+  const [aiHint, setAiHint] = useState('')
+  const [petHint, setPetHint] = useState('')
+
+  const loadAudit = async () => setAuditLog(await api.getAudit())
+
+  useEffect(() => {
+    void loadAudit()
+  }, [])
+
+  useEffect(() => {
+    setModelDraft(snap?.config.ai?.model ?? '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snap?.config.ai?.model])
+
+  if (!snap) return null
+  const cfg = snap.config
+
+  const setEx = (patch: Partial<Exclusions>) => void api.setExclusions(patch as Record<string, string[]>).then(() => refresh())
+
+  const runConfirmed = async (action: string, fn: () => Promise<unknown>, doneMsg?: string) => {
+    if (confirmAction !== action) {
+      setConfirmAction(action)
+      return
+    }
+    setConfirmAction('')
+    await fn()
+    if (doneMsg) setCleanupInfo(doneMsg)
+    await refresh()
+  }
+
+  const pickChat = async () => {
+    const p = await api.chooseFile()
+    if (!p) return
+    try {
+      const r = await api.parseChat(p)
+      setChatResult(r)
+      await refresh()
+    } catch (e) {
+      setChatResult(null)
+      setCleanupInfo(`解析失败：${String(e)}`)
+    }
+  }
+
+  return (
+    <div className="view-scroll">
+      <div className="settings-page">
+        {/* 分类开关 */}
+        <div>
+          {CATEGORY_ORDER.map((k) => (
+            <SwitchCard key={k} snap={snap} k={k} />
+          ))}
+        </div>
+
+        {/* 排除名单 */}
+        <div className="glass hud set-card">
+          <h3>排除名单（命中即不采集）</h3>
+          <div className="set-row"><span className="lab">应用/进程</span>
+            <TagEditor values={cfg.exclusions.apps} onChange={(v) => setEx({ apps: v })} placeholder="如 1password" />
+          </div>
+          <div className="set-row"><span className="lab">窗口标题含</span>
+            <TagEditor values={cfg.exclusions.titles} onChange={(v) => setEx({ titles: v })} placeholder="如 银行" />
+          </div>
+          <div className="set-row"><span className="lab">网站域名</span>
+            <TagEditor values={cfg.exclusions.domains} onChange={(v) => setEx({ domains: v })} placeholder="如 bank.example.com" />
+          </div>
+          <div className="set-row"><span className="lab">文件夹</span>
+            <TagEditor values={cfg.exclusions.folders} onChange={(v) => setEx({ folders: v })} placeholder="如 D:/私人文件" />
+          </div>
+          <div className="set-row"><span className="lab">剪贴板关键词</span>
+            <TagEditor values={cfg.exclusions.clipboardKeywords} onChange={(v) => setEx({ clipboardKeywords: v })} placeholder="含此词的复制整条跳过" />
+          </div>
+        </div>
+
+        {/* 常规设置 */}
+        <div className="glass hud set-card">
+          <h3>常规设置</h3>
+          <div className="set-row"><span className="lab">日报时间</span>
+            <input type="time" value={cfg.reportTime} onChange={(e) => void api.setGeneral({ reportTime: e.target.value }).then(() => refresh())} />
+            <span className="hint">每天到点自动生成</span>
+          </div>
+          <div className="set-row"><span className="lab">清理时间</span>
+            <input type="time" value={cfg.cleanupTime} onChange={(e) => void api.setGeneral({ cleanupTime: e.target.value }).then(() => refresh())} />
+            <span className="hint">次日此时刻清理原始日志</span>
+          </div>
+          <div className="set-row"><span className="lab">免打扰</span>
+            <div className={`toggle ${cfg.dnd.enabled ? 'on' : ''}`} onClick={() => void api.setDnd({ enabled: !cfg.dnd.enabled }).then(() => refresh())} />
+            <input type="time" value={cfg.dnd.start} onChange={(e) => void api.setDnd({ start: e.target.value }).then(() => refresh())} />
+            <span>至</span>
+            <input type="time" value={cfg.dnd.end} onChange={(e) => void api.setDnd({ end: e.target.value }).then(() => refresh())} />
+            <span className="hint">时段内不弹系统通知</span>
+          </div>
+          <div className="set-row"><span className="lab">文件显示文件名</span>
+            <div className={`toggle ${cfg.fileShowNames ? 'on' : ''}`} onClick={() => void api.setGeneral({ fileShowNames: !cfg.fileShowNames }).then(() => refresh())} />
+            <span className="hint">关闭后仅记录 目录/*扩展名</span>
+          </div>
+          <div className="set-row"><span className="lab">OCR 间隔（分钟）</span>
+            <input type="number" min={5} max={60} value={cfg.ocrIntervalMin} style={{ width: 70 }}
+              onChange={(e) => void api.setGeneral({ ocrIntervalMin: Math.max(5, Number(e.target.value) || 10) }).then(() => refresh())} />
+          </div>
+          <div className="set-row"><span className="lab">高对比模式</span>
+            <div className={`toggle ${cfg.highContrast ? 'on' : ''}`} onClick={() => void api.setGeneral({ highContrast: !cfg.highContrast }).then(() => refresh())} />
+            <span className="hint">关闭毛玻璃、提亮文字</span>
+          </div>
+          <div className="set-row"><span className="lab">Ollama 本地模型</span>
+            <div className={`toggle ${cfg.ai?.enabled ? 'on' : ''}`} onClick={() => void api.setGeneral({ ai: { enabled: !cfg.ai?.enabled, model: cfg.ai?.model ?? '' } }).then(() => refresh())} />
+            <input
+              placeholder="模型名（如 qwen2.5:7b）"
+              value={modelDraft}
+              style={{ width: 180 }}
+              onChange={(e) => setModelDraft(e.target.value)}
+              onBlur={() => { if (modelDraft !== (cfg.ai?.model ?? '')) void api.setGeneral({ ai: { enabled: cfg.ai?.enabled ?? false, model: modelDraft.trim() } }).then(() => refresh()) }}
+              onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+            />
+            <button onClick={async () => {
+              const st = await api.aiStatus()
+              setAiHint(st.ok ? `已连接，可用模型：${st.models.slice(0, 5).join('、')}` : `未检测到 Ollama（${st.error ?? '未知'}）。安装并运行 ollama serve 后重试`)
+            }}>测试连接</button>
+            {aiHint && <span className="hint" style={{ wordBreak: 'break-all' }}>{aiHint}</span>}
+          </div>
+          <div className="set-row"><span className="lab">AI 说明</span>
+            <span className="hint">启用后日报「一句话总结」与「对主人的认识」由本地模型生成；提示词只含脱敏统计聚合，全程 127.0.0.1，失败自动回退规则版</span>
+          </div>
+          <div className="set-row"><span className="lab">桌宠联动</span>
+            <div className={`toggle ${cfg.pet?.enabled ? 'on' : ''}`} onClick={() => void api.setGeneral({ pet: { enabled: !cfg.pet?.enabled } }).then(() => refresh())} />
+            <button onClick={async () => {
+              const online = await api.petTestBubble()
+              setPetHint(online ? '气泡已发出，看鲸语旁边（停留 15 秒）' : '鲸语不在线：先启动桌宠再测')
+            }}>测试气泡</button>
+            <span className="hint">鲸语在线时提醒以气泡出现在其身边；气泡可拖动（位置自动记住），点气泡右上角 ↺ 恢复自动避让；专注 25 分钟起安静陪伴，深夜会催你休息{petHint && ` · ${petHint}`}</span>
+          </div>
+          <div className="set-row"><span className="lab">授权向导</span>
+            <button onClick={() => void api.setGeneral({ wizardDone: false }).then(() => refresh())}>重新运行向导</button>
+            <span className="hint">重走 7 类逐项授权（不会清数据）</span>
+          </div>
+        </div>
+
+        {/* 聊天导出 */}
+        <div className="glass hud set-card">
+          <h3>聊天记录适配器（仅解析你显式提供的导出文件）</h3>
+          <div className="set-row">
+            <button className="primary" onClick={() => void pickChat()}>选择导出文件并解析</button>
+            {cfg.chatExportPath && <span className="hint">上次：{cfg.chatExportPath}</span>}
+          </div>
+          {chatResult && (
+            <div className="wiz-grid" style={{ marginTop: 8 }}>
+              <div className="wiz-cell"><div className="k">解析结果</div><div className="v">{chatResult.total} 条消息 · 活跃 {chatResult.activeDays} 天</div></div>
+              <div className="wiz-cell"><div className="k">高峰时段</div><div className="v">{chatResult.peakHour}:00 前后</div></div>
+              <div className="wiz-cell"><div className="k">高频词</div><div className="v">{chatResult.topWords.join('、') || '—'}</div></div>
+              <div className="wiz-cell"><div className="k">活跃日 Top</div><div className="v">{chatResult.byDayTop.map((d) => `${d.date}(${d.count})`).join('、') || '—'}</div></div>
+            </div>
+          )}
+          {cleanupInfo.startsWith('解析失败') && <div className="wiz-risk">{cleanupInfo}</div>}
+        </div>
+
+        {/* 数据管理 */}
+        <div className="glass hud set-card">
+          <h3>数据管理</h3>
+          <div className="set-row">
+            <button onClick={() => void runConfirmed('cleanup', async () => {
+              const r = await api.runCleanup()
+              setCleanupInfo(`清理完成：删除原始 ${r.rawDeleted} 条、过期摘要 ${r.summaryDeleted} 条`)
+              void loadAudit()
+            })}>立即执行每日清理</button>
+            <button className="danger" onClick={() => void runConfirmed('del-today', () => api.deleteToday(), '今日数据已删除')}>删除今日数据</button>
+            <button onClick={() => void runConfirmed('reset-profile', () => api.resetProfile(), '画像已重置')}>重置画像</button>
+            <button className="danger" onClick={() => void runConfirmed('clear-all', () => api.clearSummaries(), '全部摘要已清空')}>清空全部摘要</button>
+          </div>
+          {confirmAction && (
+            <div className="confirm-box">
+              ⚠️ 该操作不可撤销，确认执行？
+              <button className="danger" onClick={() => setConfirmAction('')}>取消</button>
+            </div>
+          )}
+          {cleanupInfo && !confirmAction && <div className="set-row"><span className="hint">{cleanupInfo}</span></div>}
+          <div className="set-row"><span className="lab">清理策略</span>
+            <span className="hint">原始日志保留当天，摘要保留 30 天，日报/画像/热点长期保留（均加密存储）</span>
+          </div>
+          <div className="set-row"><span className="lab">日报导出目录</span>
+            <span className="hint" style={{ wordBreak: 'break-all' }}>{cfg.exportDir || '（默认 数据目录\\exports）'}</span>
+            <button onClick={async () => {
+              const d = await api.chooseDir()
+              if (d) void api.setGeneral({ exportDir: d }).then(() => refresh())
+            }}>更改…</button>
+            {cfg.exportDir && <button onClick={() => void api.setGeneral({ exportDir: '' }).then(() => refresh())}>恢复默认</button>}
+          </div>
+          <div className="set-row"><span className="lab">数据目录</span>
+            <span className="hint" style={{ wordBreak: 'break-all' }}>{snap.dataDir}</span>
+            <button onClick={async () => {
+              const d = await api.chooseDir()
+              if (!d) return
+              const r = await api.dataMigrate(d)
+              if (r?.ok) setCleanupInfo('数据已迁移，应用即将重启')
+            }}>迁移到其它盘…</button>
+          </div>
+          <div className="set-row"><span className="lab">迁移说明</span>
+            <span className="hint">复制数据库/配置/审计/密钥到目标目录并写指针文件，重启后所有数据从新位置读写（如 E:\今日镜\data）</span>
+          </div>
+        </div>
+
+        {/* 审计 */}
+        <div className="glass hud set-card">
+          <h3>本机审计日志（最近 150 条 · 开关变更/日报/清理/抓取全记录）</h3>
+          <button onClick={() => void loadAudit()} style={{ marginBottom: 8 }}>刷新</button>
+          {auditLog.length === 0 && <div className="empty-hint">暂无审计记录。</div>}
+          <div style={{ maxHeight: 220, overflowY: 'auto' }}>
+            {auditLog.map((a, i) => (
+              <div className="audit-line" key={i}>
+                [{new Date(a.ts).toLocaleString('zh-CN')}] <span className="a">{a.action}</span> {JSON.stringify(a.detail).slice(0, 120)}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* 隐私说明 */}
+        <div className="glass hud set-card">
+          <h3>关于与隐私承诺</h3>
+          <div className="sec-text" style={{ lineHeight: 1.9 }}>
+            · 今日镜是只读监控助手：不修改任何被监控数据源，不注入应用，不写入聊天记录。<br />
+            · 全部采集、处理、存储均在本机完成，默认没有任何云端上传。<br />
+            · 数据库敏感列采用 AES-256-GCM 加密，密钥由 Windows DPAPI 保护（原型未做整库加密与 Hello 解锁）。<br />
+            · 敏感模式（密码/令牌/身份证/银行卡/手机号）自动脱敏；敏感窗口与站点可通过排除名单屏蔽。<br />
+            · 外部热点仅请求公开热榜/RSS 接口，仅保存标题、链接、概述、来源与抓取时间，失败自动降级。<br />
+            · 原始日志每日清理；支持删除今日数据、重置画像、清空全部摘要。<br />
+            · 当前版本：原型 0.1.0（dev 运行，未打包安装器）。
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
