@@ -54,6 +54,8 @@ function mergeDefaults(base: AppConfig, patch: Partial<AppConfig>): AppConfig {
     enabled: patch.pet?.enabled ?? basePet.enabled,
     dock: patch.pet?.dock !== undefined ? patch.pet.dock : (basePet.dock ?? null)
   }
+  const baseBridge = base.bridge ?? { enabled: false }
+  out.bridge = { enabled: patch.bridge?.enabled ?? baseBridge.enabled }
   return out
 }
 
@@ -133,12 +135,13 @@ export function setDnd(patch: Partial<AppConfig['dnd']>): void {
 
 export function setGeneral(
   patch: Partial<
-    Pick<AppConfig, 'reportTime' | 'cleanupTime' | 'fileShowNames' | 'ocrIntervalMin' | 'chatExportPath' | 'highContrast' | 'wizardDone' | 'exportDir' | 'ai' | 'pet'>
+    Pick<AppConfig, 'reportTime' | 'cleanupTime' | 'fileShowNames' | 'ocrIntervalMin' | 'chatExportPath' | 'highContrast' | 'wizardDone' | 'exportDir' | 'ai' | 'pet' | 'bridge'>
   >
 ): void {
-  // pet/ai 是嵌套对象，浅 Object.assign 会整块覆盖（toggle enabled 会冲掉 dock/model），先深合并
+  // pet/ai/bridge 是嵌套对象，浅 Object.assign 会整块覆盖（toggle enabled 会冲掉 dock/model），先深合并
   if (patch.pet) patch = { ...patch, pet: { ...data.pet, ...patch.pet } }
   if (patch.ai) patch = { ...patch, ai: { ...data.ai, ...patch.ai } }
+  if (patch.bridge) patch = { ...patch, bridge: { ...data.bridge, ...patch.bridge } }
   Object.assign(data, patch)
   saveFile()
   audit('switch:general', { keys: Object.keys(patch) })

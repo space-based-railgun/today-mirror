@@ -25,6 +25,8 @@ import { ollamaStatus, chatAskStream, abortChat } from './services/ai'
 import { dayBounds } from './services/time'
 import { randomUUID } from 'node:crypto'
 import { initDataDir, getCurrentDataDir, migrateDataDir } from './services/dataDir'
+import { getBridgeStatus, stopBridge, syncBridge } from './services/bridge'
+import { onTaskDone, flushOutbox } from './services/taskBridge'
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -167,7 +169,8 @@ function buildSnapshot(): AppSnapshot {
     eventCountToday: countRawEvents(day),
     hasReportToday: reportExists(day),
     dataDir: getCurrentDataDir(),
-    version: APP_VERSION
+    version: APP_VERSION,
+    bridge: getBridgeStatus()
   }
 }
 
@@ -243,6 +246,8 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.setGeneral, (_e, patch: Record<string, unknown>) => {
     setGeneral(patch as Parameters<typeof setGeneral>[0])
+    // 学习联动开关变更：立即启停桥服务（默认关闭，仅回环监听）
+    if (patch && typeof patch === 'object' && 'bridge' in patch) syncBridge(defaultUserDataDir)
     notifyStateChange()
     return buildSnapshot()
   })
@@ -365,7 +370,11 @@ function registerIpc(): void {
     setTaskStatus(Number(id), status)
     invalidateTop3()
     // 行动层闭环：任务完成 → 桌宠庆祝气泡
-    if (status === 'done' && t) petCelebrate(t.title)
+    if (status === 'done' && t) {
+      petCelebrate(t.title)
+      // L1：学伴任务完成时回写脱敏证据（异步，不阻塞 UI）
+      if (t.source === 'zhiyuan') void onTaskDone(t)
+    }
     return true
   })
   ipcMain.handle(IPC.tasksTop3, (_e, day?: string) => pickTop3Tasks(day ?? todayStr()))
@@ -456,6 +465,7 @@ void app.whenReady()
   if (cryptoRes.fallback) audit('crypto:dpapi-fallback', {})
   initConfig(userData)
   openStore(userData)
+  syncBridge(defaultUserDataDir)
 
   // 事件流：入库 → 提醒检测 → 推送 UI
   manager = new SensorManager(
@@ -473,6 +483,8 @@ void app.whenReady()
     updateTray()
   })
   startScheduler()
+  // L1：上次退出前未送达的证据回写，启动后自动补交
+  void flushOutbox()
   // 晨间简报：解锁/唤醒时推送（05:00–12:00，每天一次）
   powerMonitor.on('unlock-screen', () => maybeMorningBriefing('unlock'))
   powerMonitor.on('resume', () => maybeMorningBriefing('resume'))
@@ -502,6 +514,7 @@ app.on('before-quit', () => {
   quitting = true
   manager?.stopAll()
   stopScheduler()
+  stopBridge()
   closeStore()
   audit('app:quit', {})
 })

@@ -77,9 +77,31 @@ export function openStore(userDataDir: string): void {
       remind_at TEXT,
       notified_day TEXT,
       created_at INTEGER NOT NULL,
-      done_at INTEGER
+      done_at INTEGER,
+      external_id TEXT,
+      kp_id TEXT,
+      subject TEXT,
+      est_minutes INTEGER,
+      due_at INTEGER,
+      evidence_minutes INTEGER,
+      evidence_sent_at INTEGER,
+      callback_url_enc TEXT,
+      callback_token_enc TEXT,
+      callback_sid TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_tasks_day ON tasks(day, status);
+    CREATE TABLE IF NOT EXISTS bridge_outbox (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      dedupe_key TEXT NOT NULL UNIQUE,
+      url_enc TEXT NOT NULL,
+      token_enc TEXT NOT NULL,
+      payload_enc TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      next_at INTEGER NOT NULL,
+      last_error TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_outbox_next ON bridge_outbox(next_at);
     CREATE TABLE IF NOT EXISTS plans (
       day TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL,
@@ -113,6 +135,25 @@ export function openStore(userDataDir: string): void {
   try {
     db.exec('ALTER TABLE tasks ADD COLUMN notified_day TEXT')
   } catch { /* 列已存在 */ }
+  // L1：学伴任务与证据回写字段
+  for (const sql of [
+    'ALTER TABLE tasks ADD COLUMN external_id TEXT',
+    'ALTER TABLE tasks ADD COLUMN kp_id TEXT',
+    'ALTER TABLE tasks ADD COLUMN subject TEXT',
+    'ALTER TABLE tasks ADD COLUMN est_minutes INTEGER',
+    'ALTER TABLE tasks ADD COLUMN due_at INTEGER',
+    'ALTER TABLE tasks ADD COLUMN evidence_minutes INTEGER',
+    'ALTER TABLE tasks ADD COLUMN evidence_sent_at INTEGER',
+    'ALTER TABLE tasks ADD COLUMN callback_url_enc TEXT',
+    'ALTER TABLE tasks ADD COLUMN callback_token_enc TEXT',
+    'ALTER TABLE tasks ADD COLUMN callback_sid TEXT'
+  ]) {
+    try { db.exec(sql) } catch { /* 列已存在 */ }
+  }
+  try {
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_external
+      ON tasks(day, external_id) WHERE external_id IS NOT NULL`)
+  } catch { /* 旧库存在重复时跳过，插入前仍会查重 */ }
 }
 
 export function closeStore(): void {
@@ -443,6 +484,162 @@ export function addTask(day: string, title: string, source: 'auto' | 'manual', r
   return Number(res.lastInsertRowid)
 }
 
+export interface ZhiyuanTaskInput {
+  day: string
+  externalId: string
+  title: string
+  kpId?: string
+  subject?: string
+  estMinutes?: number
+  dueAt?: number
+  remindAt?: string | null
+  callbackUrl?: string
+  callbackToken?: string
+  callbackSid?: string
+}
+
+/** 学伴任务落库：同一天 externalId 幂等；已存在时只刷新回调地址与预估，不复活已删除任务 */
+export function addZhiyuanTask(input: ZhiyuanTaskInput): { id: number; created: boolean; duplicateTitle: boolean } {
+  if (!db) return { id: -1, created: false, duplicateTitle: false }
+  const existing = db
+    .prepare('SELECT id FROM tasks WHERE day = ? AND external_id = ? LIMIT 1')
+    .get(input.day, input.externalId) as { id: number | bigint } | undefined
+  if (existing) {
+    if (input.callbackUrl && input.callbackToken) {
+      db.prepare(
+        'UPDATE tasks SET callback_url_enc = ?, callback_token_enc = ?, callback_sid = ? WHERE id = ?'
+      ).run(encryptField(input.callbackUrl), encryptField(input.callbackToken), input.callbackSid ?? null, existing.id)
+    }
+    return { id: Number(existing.id), created: false, duplicateTitle: false }
+  }
+  const title = sanitizeText(input.title, 120).text
+  const dup = listTasks(input.day, true).find((t) => t.title.toLowerCase() === title.toLowerCase())
+  if (dup) return { id: dup.id, created: false, duplicateTitle: true }
+
+  const res = db.prepare(
+    `INSERT INTO tasks
+      (day, title_enc, status, source, remind_at, created_at, external_id, kp_id, subject,
+       est_minutes, due_at, callback_url_enc, callback_token_enc, callback_sid)
+     VALUES (?, ?, 'open', 'zhiyuan', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    input.day,
+    encryptField(title),
+    input.remindAt ?? null,
+    Date.now(),
+    input.externalId,
+    input.kpId ? input.kpId.slice(0, 80) : null,
+    input.subject ? input.subject.slice(0, 40) : null,
+    input.estMinutes ?? null,
+    input.dueAt ?? null,
+    input.callbackUrl ? encryptField(input.callbackUrl) : null,
+    input.callbackToken ? encryptField(input.callbackToken) : null,
+    input.callbackSid ? input.callbackSid.slice(0, 40) : null
+  )
+  return { id: Number(res.lastInsertRowid), created: true, duplicateTitle: false }
+}
+
+export function getTaskById(id: number): import('../../../shared/types').TaskItem | null {
+  if (!db) return null
+  const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as unknown as
+    Parameters<typeof taskRow>[0] | undefined
+  return row ? taskRow(row) : null
+}
+
+/** 读取回写目标（解密后仅在主进程内使用） */
+export function getTaskCallback(id: number): { url: string; token: string; sid: string } | null {
+  if (!db) return null
+  const row = db.prepare(
+    'SELECT callback_url_enc, callback_token_enc, callback_sid FROM tasks WHERE id = ?'
+  ).get(id) as { callback_url_enc: string | null; callback_token_enc: string | null; callback_sid: string | null } | undefined
+  if (!row?.callback_url_enc || !row.callback_token_enc) return null
+  return {
+    url: decryptField(row.callback_url_enc),
+    token: decryptField(row.callback_token_enc),
+    sid: row.callback_sid ?? ''
+  }
+}
+
+export function markTaskEvidence(id: number, minutes: number): void {
+  if (!db) return
+  db.prepare('UPDATE tasks SET evidence_minutes = ?, evidence_sent_at = ? WHERE id = ?')
+    .run(Math.max(0, Math.round(minutes)), Date.now(), id)
+}
+
+export function enqueueOutbox(
+  dedupeKey: string,
+  url: string,
+  token: string,
+  payload: unknown,
+  delayMs = 60_000
+): void {
+  if (!db) return
+  const now = Date.now()
+  db.prepare(
+    `INSERT INTO bridge_outbox (dedupe_key, url_enc, token_enc, payload_enc, attempts, next_at, created_at)
+     VALUES (?, ?, ?, ?, 0, ?, ?)
+     ON CONFLICT(dedupe_key) DO UPDATE SET
+       url_enc = excluded.url_enc,
+       token_enc = excluded.token_enc,
+       payload_enc = excluded.payload_enc,
+       next_at = excluded.next_at`
+  ).run(
+    dedupeKey,
+    encryptField(url),
+    encryptField(token),
+    encryptField(JSON.stringify(payload)),
+    now + Math.max(0, delayMs),
+    now
+  )
+}
+
+export interface OutboxRow {
+  id: number
+  dedupeKey: string
+  url: string
+  token: string
+  payload: string
+  attempts: number
+}
+
+export function dueOutbox(limit = 10): OutboxRow[] {
+  if (!db) return []
+  const rows = db.prepare(
+    'SELECT id, dedupe_key, url_enc, token_enc, payload_enc, attempts FROM bridge_outbox WHERE next_at <= ? ORDER BY next_at ASC LIMIT ?'
+  ).all(Date.now(), limit) as Array<{
+    id: number | bigint
+    dedupe_key: string
+    url_enc: string
+    token_enc: string
+    payload_enc: string
+    attempts: number | bigint
+  }>
+  return rows.map((r) => ({
+    id: Number(r.id),
+    dedupeKey: r.dedupe_key,
+    url: decryptField(r.url_enc),
+    token: decryptField(r.token_enc),
+    payload: decryptField(r.payload_enc),
+    attempts: Number(r.attempts)
+  }))
+}
+
+export function finishOutbox(id: number): void {
+  if (!db) return
+  db.prepare('DELETE FROM bridge_outbox WHERE id = ?').run(id)
+}
+
+export function failOutbox(id: number, error: string, delayMs: number): void {
+  if (!db) return
+  db.prepare('UPDATE bridge_outbox SET attempts = attempts + 1, next_at = ?, last_error = ? WHERE id = ?')
+    .run(Date.now() + Math.max(10_000, delayMs), error.slice(0, 200), id)
+}
+
+export function outboxCount(): number {
+  if (!db) return 0
+  const r = db.prepare('SELECT COUNT(*) AS n FROM bridge_outbox').get() as { n: number | bigint } | undefined
+  return r ? Number(r.n) : 0
+}
+
 export function setTaskStatus(id: number, status: 'open' | 'done' | 'dismissed'): void {
   if (!db) return
   db.prepare('UPDATE tasks SET status = ?, done_at = ? WHERE id = ?').run(status, status === 'done' ? Date.now() : null, id)
@@ -468,17 +665,31 @@ function taskRow(r: {
   notified_day: string | null
   created_at: number | bigint
   done_at: number | bigint | null
+  external_id?: string | null
+  kp_id?: string | null
+  subject?: string | null
+  est_minutes?: number | bigint | null
+  due_at?: number | bigint | null
+  evidence_minutes?: number | bigint | null
+  evidence_sent_at?: number | bigint | null
 }): import('../../../shared/types').TaskItem {
   return {
     id: Number(r.id),
     day: r.day,
     title: decryptField(r.title_enc),
     status: r.status as 'open' | 'done' | 'dismissed',
-    source: r.source as 'auto' | 'manual',
+    source: r.source as 'auto' | 'manual' | 'zhiyuan',
     createdAt: Number(r.created_at),
     doneAt: r.done_at ? Number(r.done_at) : undefined,
     remindAt: r.remind_at ?? undefined,
-    notifiedDay: r.notified_day ?? undefined
+    notifiedDay: r.notified_day ?? undefined,
+    externalId: r.external_id ?? undefined,
+    kpId: r.kp_id ?? undefined,
+    subject: r.subject ?? undefined,
+    estMinutes: r.est_minutes == null ? undefined : Number(r.est_minutes),
+    dueAt: r.due_at == null ? undefined : Number(r.due_at),
+    evidenceMinutes: r.evidence_minutes == null ? undefined : Number(r.evidence_minutes),
+    evidenceSentAt: r.evidence_sent_at == null ? undefined : Number(r.evidence_sent_at)
   }
 }
 

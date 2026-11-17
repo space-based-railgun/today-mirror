@@ -11,7 +11,8 @@ import { computeHighlights } from './highlights'
 import { getRawEventsRange } from './store'
 import { buildPlan } from './plan'
 import { setFocusMode, petSleepNudge } from './petBridge'
-import { pickTop3Tasks, autoStaleSweep } from './tasks'
+import { pickTop3Tasks, autoStaleSweep, setTaskRemind } from './tasks'
+import { flushOutbox } from './taskBridge'
 
 const flags = {
   reportDay: '',
@@ -170,6 +171,23 @@ function tick(): void {
   // 晨间简报：05:00–12:00 之间第一次触发（解锁/唤醒/启动都会调进来）
   void maybeMorningBriefing('tick')
 
+  // L1：跨天回填——学伴任务下发时是「明天」（remind_at 为空），滚到当天后补算提醒
+  for (const t of listTasks(day)) {
+    if (t.status !== 'open' || t.source !== 'zhiyuan' || t.remindAt || t.notifiedDay === day) continue
+    const dueAt = Number(t.dueAt)
+    if (!Number.isFinite(dueAt)) continue
+    const due = new Date(dueAt)
+    const today = new Date()
+    const sameDay = due.getFullYear() === today.getFullYear() && due.getMonth() === today.getMonth() && due.getDate() === today.getDate()
+    if (!sameDay) continue
+    // 已过期望开始点但 dueAt 未过：下一分钟立即提醒；目标点会跨天的放弃
+    const start = dueAt - Math.max(5, t.estMinutes ?? 35) * 60_000
+    const target = start > Date.now() + 60_000 ? start : Date.now() + 90_000
+    const d = new Date(target)
+    if (d.getMonth() !== today.getMonth() || d.getDate() !== today.getDate()) continue
+    setTaskRemind(t.id, `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)
+  }
+
   // 任务到点提醒：remind_at 精确命中当前 HH:mm 且今天未提醒过
   const due = listTasks(day).filter((t) => t.status === 'open' && t.remindAt && t.notifiedDay !== day && t.remindAt === now)
   for (const t of due) {
@@ -216,6 +234,9 @@ function tick(): void {
     reminderTick = 0
     periodicReminders(day)
   }
+
+  // L1：证据回写重试（内部 30 秒节流）
+  void flushOutbox()
 }
 
 function periodicReminders(day: string): void {

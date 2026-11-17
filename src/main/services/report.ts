@@ -247,6 +247,27 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
     sub: s.title
   }))
 
+  // ---- 学习任务（L1：知源学伴下发）----
+  const zyTasks = tasksFor(day).filter((t) => t.source === 'zhiyuan')
+  const zyDone = zyTasks.filter((t) => t.status === 'done')
+  const zyMinutes = zyDone.reduce((sum, t) => sum + (t.evidenceMinutes ?? 0), 0)
+  const studyItems: ReportSection['items'] = zyTasks.map((t) => ({
+    label: t.title,
+    value: t.status === 'done'
+      ? `已完成${t.evidenceMinutes != null ? ` · 证据 ${t.evidenceMinutes} 分钟` : ''}`
+      : t.status === 'dismissed' ? '已忽略' : '进行中',
+    sub: t.subject ? `知源学伴 · ${t.subject}` : '知源学伴'
+  }))
+  const studySection: ReportSection = {
+    key: 'study',
+    title: '学习任务（知源学伴）',
+    type: 'list',
+    items: studyItems,
+    text: zyTasks.length === 0
+      ? '今天没有来自知源学伴的学习任务（在学伴里创建学习计划后会自动下发）。'
+      : `完成 ${zyDone.length}/${zyTasks.length} 项${zyMinutes > 0 ? `，有效证据合计 ${zyMinutes} 分钟` : ''}；证据由本机回环读取，不改变学伴积分。`
+  }
+
   const sections: ReportSection[] = [
     { key: 'top', title: '重点事项 Top 5', type: 'list', items: top5 },
     { key: 'timeline', title: '活动时间线', type: 'timeline', items: timelineItems },
@@ -265,6 +286,7 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
     { key: 'know', title: '对主人的认识', type: 'text', text: knowText },
     { key: 'tips', title: '提示与建议', type: 'list', items: tipItems },
     { key: 'tasks', title: '工作任务', type: 'list', items: taskItems, text: taskItems.length === 0 ? '今天没有未完成的任务记录（可在驾驶舱「任务」页签手动添加或从活动提炼）。' : undefined },
+    studySection,
     { key: 'plan', title: `明日计划（${nextDay}）`, type: 'list', items: planItems, text: '按你的活跃节奏推断分配，非强制日程；可在驾驶舱「计划」页签重新生成。' },
     hotspotSection,
     { key: 'privacy', title: '数据来源与隐私说明', type: 'text', text: privacyText }

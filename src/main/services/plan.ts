@@ -1,6 +1,6 @@
 // 每日计划：按画像节奏为任务分配时段（规则建议，标注推断）
 import type { PlanData, PlanSlot, ProfileData } from '../../../shared/types'
-import { openTaskTitles, savePlan, getPlan } from './store'
+import { listTasks, savePlan, getPlan } from './store'
 import { currentProfile } from './profile'
 import { audit } from './audit'
 
@@ -41,10 +41,9 @@ function focusHours(profile: ProfileData | null): number[] {
 export function buildPlan(day: string): PlanData {
   const profile = currentProfile()
   const hours = focusHours(profile)
-  const titles = openTaskTitles(day)
-  // 手动任务优先：无法区分时按创建顺序；openTaskTitles 已按 created 排序，手动通常后建，
-  // 这里反转让最新的排前面（用户刚加的最先安排）
-  const queue = [...titles].reverse()
+  const tasks = listTasks(day).filter((t) => t.status === 'open')
+  // 手动/学伴任务优先：无法区分时按创建顺序；列表已按 created 排序，反转让最新的排前面
+  const queue = [...tasks].reverse()
 
   const slots: PlanSlot[] = []
   const durations = [90, 90, 60]
@@ -53,7 +52,7 @@ export function buildPlan(day: string): PlanData {
     const start = `${String(h).padStart(2, '0')}:00`
     const end = addMinutes(start, durations[i])
     const task = queue.shift()
-    slots.push({ start, end, title: task ?? `${labels[i]}：自由专注（无待办任务时使用）`, taskId: undefined })
+    slots.push({ start, end, title: task?.title ?? `${labels[i]}：自由专注（无待办任务时使用）`, taskId: task?.id })
   })
   // 收尾块：晚间块结束 +1h，30 分钟
   const wrapStart = addMinutes(`${String(hours[hours.length - 1]).padStart(2, '0')}:00`, durations[2] + 60)
@@ -61,7 +60,7 @@ export function buildPlan(day: string): PlanData {
 
   const plan: PlanData = { day, createdAt: Date.now(), slots }
   savePlan(plan)
-  audit('plan:build', { day, slots: slots.length, tasks: titles.length })
+  audit('plan:build', { day, slots: slots.length, tasks: tasks.length })
   return plan
 }
 

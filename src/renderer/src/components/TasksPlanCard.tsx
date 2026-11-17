@@ -217,9 +217,12 @@ export function TasksPlanCard({ events, highlights, profile }: { events: Unified
                     onChange={() => void setStatus(t.id, t.status === 'done' ? 'open' : 'done')}
                   />
                   <span className={`task-title ${t.status === 'done' ? 'done' : ''}`} title={t.title}>{t.title}</span>
-                  <span className={`chip ${t.source === 'auto' ? 'violet' : ''}`} style={{ fontSize: 10, padding: '1px 7px' }}>
-                    {t.source === 'auto' ? '提炼' : '手动'}
+                  <span className={`chip ${t.source === 'auto' ? 'violet' : t.source === 'zhiyuan' ? 'ok' : ''}`} style={{ fontSize: 10, padding: '1px 7px' }}>
+                    {t.source === 'auto' ? '提炼' : t.source === 'zhiyuan' ? '学伴' : '手动'}
                   </span>
+                  {t.status === 'done' && t.evidenceMinutes != null && (
+                    <span className="hot-meta" title="已回写学伴的有效学习时长">证据 {t.evidenceMinutes} 分钟</span>
+                  )}
                   {t.status !== 'done' && (
                     <input
                       type="time"
@@ -231,8 +234,8 @@ export function TasksPlanCard({ events, highlights, profile }: { events: Unified
                     />
                   )}
                   {t.status === 'done' && t.doneAt && <span className="hot-meta">{hhmm(t.doneAt)} 完成</span>}
-                  {t.source === 'auto' && t.status !== 'done' && (
-                    <button className="x" title="忽略这条" onClick={(e) => { e.stopPropagation(); void setStatus(t.id, 'dismissed') }}>×</button>
+                  {(t.source === 'auto' || t.source === 'zhiyuan') && t.status !== 'done' && (
+                    <button className="x" title={t.source === 'zhiyuan' ? '忽略这条（今天不再重建）' : '忽略这条'} onClick={(e) => { e.stopPropagation(); void setStatus(t.id, 'dismissed') }}>×</button>
                   )}
                 </div>
               ))}

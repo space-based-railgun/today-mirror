@@ -173,6 +173,13 @@ export function SettingsPage() {
             }}>测试气泡</button>
             <span className="hint">鲸语在线时提醒以气泡出现在其身边；气泡可拖动（位置自动记住），点气泡右上角 ↺ 恢复自动避让；专注 25 分钟起安静陪伴，深夜会催你休息{petHint && ` · ${petHint}`}</span>
           </div>
+          <div className="set-row"><span className="lab">学习联动</span>
+            <div className={`toggle ${cfg.bridge?.enabled ? 'on' : ''}`} onClick={() => void api.setGeneral({ bridge: { enabled: !cfg.bridge?.enabled } }).then(() => refresh())} />
+            <span className="hint">
+              {snap.bridge.running ? `运行中 · 127.0.0.1:${snap.bridge.port}` : '未运行'}
+              {' · '}仅向本机知源学伴提供脱敏片段（应用类别/域名/扩展名/分钟数），不含窗口标题、完整路径与正文；只走回环，不出本机
+            </span>
+          </div>
           <div className="set-row"><span className="lab">授权向导</span>
             <button onClick={() => void api.setGeneral({ wizardDone: false }).then(() => refresh())}>重新运行向导</button>
             <span className="hint">重走 7 类逐项授权（不会清数据）</span>

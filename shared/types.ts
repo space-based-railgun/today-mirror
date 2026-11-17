@@ -70,6 +70,8 @@ export interface AppConfig {
   ai?: { enabled: boolean; model: string }
   /** 桌宠联动（鲸语 Live2D 桥接）：提醒上气泡、状态驱动行为；dock=用户拖放的气泡位置（null=自动避让） */
   pet?: { enabled: boolean; dock?: { x: number; y: number } | null }
+  /** 学习联动桥：仅向 127.0.0.1 的本机客户端提供已脱敏的活动片段 */
+  bridge?: { enabled: boolean }
 }
 
 export type PrivacyState = 'on' | 'paused' | 'off'
@@ -88,6 +90,96 @@ export interface AppSnapshot {
   /** 当前数据目录（可能已重定向到其它盘） */
   dataDir: string
   version: string
+  /** 学习联动桥运行状态 */
+  bridge: BridgeStatus
+}
+
+export interface BridgeStatus {
+  enabled: boolean
+  running: boolean
+  /** 仅监听 127.0.0.1；未运行为 0 */
+  port: number
+  startedAt: number
+  lastQueryAt: number
+  apiVersion: string
+}
+
+/** 桥片段：已脱敏，不含窗口标题、完整路径、页面正文 */
+export interface BridgeSegment {
+  id: string
+  start: number
+  end: number
+  minutes: number
+  source: 'app' | 'file' | 'browser'
+  app: string
+  /** app=应用类别；file=扩展名；browser=域名主机名 */
+  target: string
+  /** 仅限内置学术词表命中的词，不是原文 */
+  tags: string[]
+  subjectHint?: string
+  /** 今日镜侧弱提示，0–1，仅作参考 */
+  confidence: number
+  idle: boolean
+}
+
+export interface BridgeHint {
+  source: 'file' | 'browser'
+  target: string
+  tags: string[]
+  subjectHint?: string
+  count: number
+}
+
+export interface BridgeSegmentsResponse {
+  apiVersion: string
+  date: string
+  generatedAt: number
+  truncated: boolean
+  segments: BridgeSegment[]
+  hints: BridgeHint[]
+}
+
+export interface BridgeDailyResponse {
+  apiVersion: string
+  date: string
+  activeMinutes: number
+  focusMinutes: number
+  switchCount: number
+  byApp: { app: string; minutes: number }[]
+  byHour: number[]
+}
+
+/** 知源学伴 → 今日镜：下发当天学习任务 */
+export interface BridgeTaskInput {
+  externalId: string
+  title: string
+  kpId?: string
+  subject?: string
+  estMinutes?: number
+  dueAt?: number
+}
+
+export interface BridgeTaskPushRequest {
+  day: string
+  tasks: BridgeTaskInput[]
+  /** 完成回写地址，仅允许 127.0.0.1/localhost */
+  callback?: { url: string; token: string; sid?: string }
+}
+
+export interface BridgeTaskPushResponse {
+  created: number
+  skipped: number
+  ids: number[]
+}
+
+/** 今日镜 → 知源学伴：任务完成证据 */
+export interface BridgeTaskCompleteRequest {
+  sid?: string
+  externalId: string
+  day: string
+  kpId?: string
+  segmentIds: string[]
+  evidenceMinutes: number
 }
 
 export interface ReminderItem {
@@ -194,7 +286,7 @@ export interface ChatParseResult {
 // ---------- 任务 / 计划 / 搜索 ----------
 
 export type TaskStatus = 'open' | 'done' | 'dismissed'
-export type TaskSource = 'auto' | 'manual'
+export type TaskSource = 'auto' | 'manual' | 'zhiyuan'
 
 export interface TaskItem {
   id: number
@@ -208,6 +300,20 @@ export interface TaskItem {
   remindAt?: string
   /** 已提醒的日期（防重复） */
   notifiedDay?: string
+  /** 知源学伴下发的任务标识（同一天内幂等） */
+  externalId?: string
+  /** 考点 ID（知源知识图谱） */
+  kpId?: string
+  /** 科目键，例如 linear_algebra */
+  subject?: string
+  /** 预估学习分钟 */
+  estMinutes?: number
+  /** 期望完成时间，epoch ms */
+  dueAt?: number
+  /** 已回传并被学伴接受的证据分钟 */
+  evidenceMinutes?: number
+  /** 证据回传成功时间，epoch ms */
+  evidenceSentAt?: number
 }
 
 export interface PlanSlot {
@@ -400,7 +506,8 @@ export function defaultConfig(): AppConfig {
     ocrIntervalMin: 10,
     highContrast: false,
     ai: { enabled: false, model: '' },
-    pet: { enabled: true }
+    pet: { enabled: true },
+    bridge: { enabled: false }
   }
 }
 
