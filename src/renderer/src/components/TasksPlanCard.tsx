@@ -204,9 +204,9 @@ export function TasksPlanCard({ events, highlights, profile }: { events: Unified
                   </div>
                 )}
               {tasks.map((t) => (
+                <div key={t.id}>
                 <div
                   className={`task-row ${t.status === 'done' ? 'done-row' : ''}`}
-                  key={t.id}
                   title="点击整行：勾选/取消完成"
                   onClick={() => void setStatus(t.id, t.status === 'done' ? 'open' : 'done')}
                 >
@@ -238,6 +238,10 @@ export function TasksPlanCard({ events, highlights, profile }: { events: Unified
                     <button className="x" title={t.source === 'zhiyuan' ? '忽略这条（今天不再重建）' : '忽略这条'} onClick={(e) => { e.stopPropagation(); void setStatus(t.id, 'dismissed') }}>×</button>
                   )}
                 </div>
+                {t.detail && t.status !== 'done' && (
+                  <div style={{ fontSize: 11, color: 'var(--faint)', padding: '0 4px 4px 28px', marginTop: -2 }} title={t.detail}>{t.detail}</div>
+                )}
+                </div>
               ))}
               </>
             )}
@@ -257,7 +261,10 @@ export function TasksPlanCard({ events, highlights, profile }: { events: Unified
               plan.slots.map((s, i) => (
                 <div className="plan-slot" key={i}>
                   <span className="plan-time">{s.start}–{s.end}</span>
-                  <span className="plan-title">{s.title}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="plan-title">{s.title}</div>
+                    {s.detail && <div style={{ fontSize: 10.5, color: 'var(--faint)', marginTop: 2 }}>{s.detail}</div>}
+                  </div>
                 </div>
               ))
             )}

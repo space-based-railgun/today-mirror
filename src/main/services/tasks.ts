@@ -4,7 +4,7 @@ import type { HighlightSet, TaskItem } from '../../../shared/types'
 import { addTask, openTaskTitles, listTasks, getRawEventsRange, setTaskRemind as setTaskRemindInStore, setTaskStatus, listOpenTasksBefore } from './store'
 import { computeHighlights } from './highlights'
 import { FILE_NOISE_RE } from './noise'
-import { aiExtractTasks, aiPickTop3 } from './ai'
+import { aiExtractTasks, aiPickTop3, type ExtractedTask } from './ai'
 import { dayBounds } from './time'
 import { todayStr } from './config'
 import { audit } from './audit'
@@ -34,14 +34,16 @@ function ruleCandidatesFromHighlights(h: HighlightSet): string[] {
 }
 
 /** 把候选落到指定天：与该天【任意状态】的同名任务去重（完成后再提炼不会复活同名） */
-export function seedTasks(day: string, titles: string[], skipTitles: string[] = []): number {
+export function seedTasks(day: string, items: Array<{ title: string; detail?: string }>, skipTitles: string[] = []): number {
   const existing = new Set(listTasks(day, true).map((t) => t.title.toLowerCase()))
   const skip = new Set(skipTitles.map((t) => t.toLowerCase()))
   let added = 0
-  for (const t of titles) {
+  for (const it of items) {
+    const t = it.title
+    if (!t) continue
     const k = t.toLowerCase()
     if (existing.has(k) || skip.has(k)) continue
-    addTask(day, t, 'auto')
+    addTask(day, t, 'auto', undefined, it.detail)
     existing.add(k)
     added++
   }
@@ -107,7 +109,7 @@ export async function extractTasksForToday(day = todayStr()): Promise<{ added: n
   const rows = getRawEventsRange(day, from, to)
   const h = computeHighlights(rows)
   const screen = rows.filter((r) => r.source === 'screen').slice(-10).map((r) => r.summary.slice(0, 60)).join(' | ')
-  const ruleList = ruleCandidatesFromHighlights(h)
+  const ruleList: ExtractedTask[] = ruleCandidatesFromHighlights(h).map((t) => ({ title: t }))
 
   let candidates = ruleList
   let ai = false
@@ -125,7 +127,7 @@ export async function extractTasksForToday(day = todayStr()): Promise<{ added: n
   }
   const added = seedTasks(day, candidates)
   audit('tasks:extract', { day, ai, added, candidates: candidates.length })
-  return { added, candidates, ai }
+  return { added, candidates: candidates.map((c) => c.title), ai }
 }
 
 /** 报告时点：提炼当日任务落到次日；昨日已完成的同名任务不再复活 */
@@ -134,7 +136,7 @@ export async function seedNextDayTasks(day: string): Promise<number> {
   const rows = getRawEventsRange(day, from, to)
   const h = computeHighlights(rows)
   const screen = rows.filter((r) => r.source === 'screen').slice(-10).map((r) => r.summary.slice(0, 60)).join(' | ')
-  const ruleList = ruleCandidatesFromHighlights(h)
+  const ruleList: ExtractedTask[] = ruleCandidatesFromHighlights(h).map((t) => ({ title: t }))
   let candidates = ruleList
   const aiList = await aiExtractTasks({
     day,

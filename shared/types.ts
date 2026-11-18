@@ -72,6 +72,14 @@ export interface AppConfig {
   pet?: { enabled: boolean; dock?: { x: number; y: number } | null }
   /** 学习联动桥：仅向 127.0.0.1 的本机客户端提供已脱敏的活动片段 */
   bridge?: { enabled: boolean }
+  /** 主人身份卡（用户自述）：注入 AI 提示词与计划生成的个性化上下文 */
+  identity?: {
+    nickname?: string
+    role?: string
+    goals?: string[]
+    schedule?: string
+    notes?: string
+  }
 }
 
 export type PrivacyState = 'on' | 'paused' | 'off'
@@ -314,6 +322,8 @@ export interface TaskItem {
   evidenceMinutes?: number
   /** 证据回传成功时间，epoch ms */
   evidenceSentAt?: number
+  /** 任务细化说明（AI 提炼的「为什么/怎么做」，加密存储） */
+  detail?: string
 }
 
 export interface PlanSlot {
@@ -322,6 +332,8 @@ export interface PlanSlot {
   end: string
   title: string
   taskId?: number
+  /** 排期依据说明（预估时长/时段来源等） */
+  detail?: string
 }
 
 export interface PlanData {
@@ -507,7 +519,8 @@ export function defaultConfig(): AppConfig {
     highContrast: false,
     ai: { enabled: false, model: '' },
     pet: { enabled: true },
-    bridge: { enabled: false }
+    bridge: { enabled: false },
+    identity: {}
   }
 }
 

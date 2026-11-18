@@ -150,6 +150,7 @@ export function openStore(userDataDir: string): void {
   ]) {
     try { db.exec(sql) } catch { /* 列已存在 */ }
   }
+  try { db.exec('ALTER TABLE tasks ADD COLUMN detail_enc TEXT') } catch { /* 列已存在 */ }
   try {
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_external
       ON tasks(day, external_id) WHERE external_id IS NOT NULL`)
@@ -476,11 +477,19 @@ export function hasReminderToday(kind: string, title: string, dayStartTs: number
 
 // ---------- 任务 ----------
 
-export function addTask(day: string, title: string, source: 'auto' | 'manual', remindAt?: string): number {
+export function addTask(day: string, title: string, source: 'auto' | 'manual', remindAt?: string, detail?: string): number {
   if (!db) return -1
   const res = db
-    .prepare('INSERT INTO tasks (day, title_enc, status, source, remind_at, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(day, encryptField(sanitizeText(title, 120).text), 'open', source, remindAt ?? null, Date.now())
+    .prepare('INSERT INTO tasks (day, title_enc, status, source, remind_at, created_at, detail_enc) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(
+      day,
+      encryptField(sanitizeText(title, 120).text),
+      'open',
+      source,
+      remindAt ?? null,
+      Date.now(),
+      detail ? encryptField(sanitizeText(detail, 160).text) : null
+    )
   return Number(res.lastInsertRowid)
 }
 
@@ -672,6 +681,7 @@ function taskRow(r: {
   due_at?: number | bigint | null
   evidence_minutes?: number | bigint | null
   evidence_sent_at?: number | bigint | null
+  detail_enc?: string | null
 }): import('../../../shared/types').TaskItem {
   return {
     id: Number(r.id),
@@ -689,7 +699,8 @@ function taskRow(r: {
     estMinutes: r.est_minutes == null ? undefined : Number(r.est_minutes),
     dueAt: r.due_at == null ? undefined : Number(r.due_at),
     evidenceMinutes: r.evidence_minutes == null ? undefined : Number(r.evidence_minutes),
-    evidenceSentAt: r.evidence_sent_at == null ? undefined : Number(r.evidence_sent_at)
+    evidenceSentAt: r.evidence_sent_at == null ? undefined : Number(r.evidence_sent_at),
+    detail: r.detail_enc ? decryptField(r.detail_enc) : undefined
   }
 }
 

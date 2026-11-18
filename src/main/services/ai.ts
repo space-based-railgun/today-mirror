@@ -104,6 +104,25 @@ export interface StreamSend {
   (payload: { delta?: string; answer?: string; ok?: boolean }): void
 }
 
+/** 主人身份卡（用户在设置中主动自述）：拼装进提示词；空卡返回空串 */
+function identityBlock(): string {
+  const id = getConfig().identity
+  if (!id) return ''
+  const parts: string[] = []
+  if (id.role?.trim()) parts.push(`身份：${id.role.trim().slice(0, 40)}`)
+  if (id.goals?.length) parts.push(`当前目标：${id.goals.slice(0, 6).join('、').slice(0, 80)}`)
+  if (id.schedule?.trim()) parts.push(`作息偏好：${id.schedule.trim().slice(0, 60)}`)
+  if (id.notes?.trim()) parts.push(`其它背景：${id.notes.trim().slice(0, 100)}`)
+  if (parts.length === 0) return ''
+  return `\n【主人自述身份（用户在设置中主动填写，可放心引用）】\n- ${parts.join('\n- ')}\n`
+}
+
+/** 称呼规则：身份卡填了昵称就称主人，否则保持第二人称「你」 */
+function addressRule(): string {
+  const nick = getConfig().identity?.nickname?.trim()
+  return nick ? `称呼主人「${nick.slice(0, 20)}」（开头或自然称呼处）` : '用第二人称"你"称呼主人'
+}
+
 /** 问答（流式）：本地模型 + 范围感知上下文；增量经 send 推送，结束后保存到 chats 表 */
 export async function chatAskStream(opts: { requestId: string; query: string; history: ChatTurn[]; send: StreamSend }): Promise<void> {
   const q = opts.query.trim().slice(0, 200)
@@ -122,7 +141,7 @@ export async function chatAskStream(opts: { requestId: string; query: string; hi
   const messages: Array<{ role: string; content: string }> = [
     {
       role: 'system',
-      content: `你是「今日镜」的本地助理，像一位友好的教练，多用"你"来称呼用户，回答时给予肯定和鼓励。用户的问题是关于「${scopeLabel}」的活动，只基于下方上下文回答；上下文没有的信息就明确说不知道，不要编造；回答用简洁大白话（不超过 150 字），避免技术术语。上下文：\n${context}`
+      content: `你是「今日镜」的本地助理，像一位友好的教练，${addressRule()}，回答时给予肯定和鼓励。用户的问题是关于「${scopeLabel}」的活动，只基于下方上下文回答；上下文没有的信息就明确说不知道，不要编造；回答用简洁大白话（不超过 150 字），避免技术术语。${identityBlock()}上下文：\n${context}`
     },
     ...opts.history.slice(-6).map((h) => ({ role: h.role as string, content: h.content })),
     { role: 'user', content: q }
@@ -235,7 +254,7 @@ export async function aiDailyInsight(facts: {
 }): Promise<string | null> {
   const cfg = getConfig()
   if (!cfg.ai?.enabled || !cfg.ai.model) return null
-  const prompt = `你是「今日镜」的本地助理，像一位为用户加油的教练兼好友。以下是你观察到的用户 ${facts.day} 的电脑活动脱敏统计（不含任何原文内容）：
+  const prompt = `你是「今日镜」的本地助理，像一位为用户加油的教练兼好友。${addressRule()}。以下是你观察到的主人 ${facts.day} 的电脑活动脱敏统计（不含任何原文内容）：
 - 活跃约 ${facts.activeMin} 分钟，应用切换 ${facts.switchCount} 次
 - 应用使用时长：${facts.topApps}
 - 反复修改的文件：${facts.hotFiles || '无'}
@@ -245,11 +264,11 @@ export async function aiDailyInsight(facts: {
 - 今日完成的任务：${facts.doneTasks || '无'}
 - 今日计划：${facts.planToday || '无'}
 - 屏幕内容摘要（OCR 识别，可能含识别误差）：${facts.screen || '无'}
-
+${identityBlock()}
 请严格输出三段，第一段和第二段之间用一行 "===观察===" 分隔，第二段和第三段之间用一行 "===建议===" 分隔：
-第一段「今日战绩」：2-3 句话（总共不超过 90 字）。必须用第二人称"你"开头，像教练复盘一样，点名具体的文件名/应用名/主题，把重点放在"完成了什么、推进了什么、坚持了什么"上——哪怕是小进展也要给出真诚的肯定；绝对不要出现"用户"两个字，不要流水账式罗列。
-第二段「观察」：2-3 条，每条一行、以 - 开头（每条不超过 40 字）：今天值得注意的模式，先说做得好的，再温和指出可以更好的（如被打断、深夜活跃）；不用专业术语。
-第三段「建议」：2-3 条，每条一行、以 - 开头（每条不超过 40 字）：明天可以具体做的事，指向具体的文件名/应用名/时间段；如果某个文件反复修改，就建议收尾或提交它。
+第一段「今日战绩」：2-3 句话（总共不超过 90 字）。开头 ${addressRule()}，像教练复盘一样，点名具体的文件名/应用名/主题，把重点放在"完成了什么、推进了什么、坚持了什么"上——哪怕是小进展也要给出真诚的肯定；绝对不要出现"用户"两个字，不要流水账式罗列。
+第二段「观察」：2-3 条，每条一行、以 - 开头（每条不超过 40 字）：今天值得注意的模式，先说做得好的，再温和指出可以更好的（如被打断、深夜活跃）；不用专业术语；身份卡里有目标/作息时，观察要贴合这些背景。
+第三段「建议」：2-3 条，每条一行、以 - 开头（每条不超过 40 字）：明天可以具体做的事，指向具体的文件名/应用名/时间段；如果某个文件反复修改，就建议收尾或提交它；建议要照顾身份卡里的目标与作息。
 只输出这三段内容，不要其他说明。`
 
   try {
@@ -285,9 +304,10 @@ export async function aiPickTop3(
   if (openTasks.length <= 3) return openTasks
   const cfg = getConfig()
   if (!cfg.ai?.enabled || !cfg.ai.model) return openTasks.slice(0, 3)
-  const listText = openTasks.map((t, i) => `${i + 1}. ${t.title}（${t.source === 'auto' ? '从活动提炼' : '手动添加'}）`).join('\n')
-  const prompt = `你是「今日镜」的本地助理。用户是个不想整理任务的人，任务池里堆了一堆，请从下面 ${openTasks.length} 条任务中挑出今天最值得做的 3 条。
-挑选标准：反复修改中的文件相关任务优先；具体可完成的优先；与近期活动相关的优先；明显过时的靠后。
+  const listText = openTasks.map((t, i) => `${i + 1}. ${t.title}（${t.source === 'auto' ? '从活动提炼' : t.source === 'zhiyuan' ? '学伴下发' : '手动添加'}）`).join('\n')
+  const goals = (getConfig().identity?.goals ?? []).filter(Boolean)
+  const prompt = `你是「今日镜」的本地助理。主人是个不想整理任务的人，任务池里堆了一堆，请从下面 ${openTasks.length} 条任务中挑出今天最值得做的 3 条。
+挑选标准：反复修改中的文件相关任务优先；${goals.length ? `与主人目标（${goals.slice(0, 4).join('、')}）相关的优先；` : ''}具体可完成的优先；与近期活动相关的优先；明显过时的靠后。
 任务列表：
 ${listText}
 近期活动参考：${facts.recent || '无'}；热点文件：${facts.hotFiles || '无'}
@@ -326,7 +346,13 @@ ${listText}
   }
 }
 
-/** 从当日活动统计提炼任务建议（AI 优先；失败返回空数组走规则兜底） */
+export interface ExtractedTask {
+  title: string
+  /** 细化说明：为什么现在做 / 具体怎么做（可空） */
+  detail?: string
+}
+
+/** 从当日活动统计提炼任务建议（AI 优先，产出标题+细化说明；失败返回空数组走规则兜底） */
 export async function aiExtractTasks(facts: {
   day: string
   topApps: string
@@ -334,18 +360,18 @@ export async function aiExtractTasks(facts: {
   topics: string
   errorCount: number
   screen?: string
-}): Promise<string[]> {
+}): Promise<ExtractedTask[]> {
   const cfg = getConfig()
   if (!cfg.ai?.enabled || !cfg.ai.model) return []
-  const prompt = `你是「今日镜」的本地任务提炼助手。根据用户 ${facts.day} 的电脑活动脱敏统计与屏幕内容摘要，提炼 3-5 条具体、可执行的任务建议。
-要求：中文；每行以 - 开头；每条不超过 30 字；必须具体（指向文件、页面主题或问题）；屏幕内容摘要来自 OCR 识别——常有错字、缺字和多余空格（如"监手"实为"监控"），请结合上下文先理解真实含义再提炼"继续/完成/整理"类的任务；不要空话套话；不要编造上下文里没有的文件名；系统错误少于 3 条时不要生成排查类任务。
+  const prompt = `你是「今日镜」的本地任务提炼助手。根据主人 ${facts.day} 的电脑活动脱敏统计与屏幕内容摘要，提炼 3-5 条具体、可执行的任务建议。每条任务包含两个字段：title（不超过 30 字，具体可执行）和 detail（不超过 60 字，说明为什么现在做、具体从哪一步开始；没有实质补充就留空字符串）。
+要求：中文；严格输出 JSON 数组，格式为 [{"title":"...","detail":"..."}]，不要 markdown 代码块、不要其他说明文字；必须具体（指向文件、页面主题或问题）；屏幕内容摘要来自 OCR 识别——常有错字、缺字和多余空格（如"监手"实为"监控"），请结合上下文先理解真实含义再提炼"继续/完成/整理"类的任务；不要空话套话；不要编造上下文里没有的文件名；系统错误少于 3 条时不要生成排查类任务。
 活动统计：
 - 高频应用：${facts.topApps || '无'}
 - 反复修改的文件：${facts.hotFiles || '无'}
 - 浏览主题：${facts.topics || '无'}
 - 系统错误：${facts.errorCount} 条
 - 屏幕内容摘要（OCR 识别，可能含识别误差）：${facts.screen || '无'}
-只输出任务列表，不要其他内容。`
+${identityBlock()}只输出 JSON 数组。`
   try {
     const res = await fetch(`${OLLAMA}/api/chat`, {
       method: 'POST',
@@ -354,18 +380,38 @@ export async function aiExtractTasks(facts: {
         model: cfg.ai.model,
         messages: [{ role: 'user', content: prompt }],
         stream: false,
-        options: { temperature: 0.4, num_predict: 200 }
+        options: { temperature: 0.4, num_predict: 420 }
       }),
       signal: AbortSignal.timeout(60000)
     })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const json = (await res.json()) as { message?: { content?: string } }
-    const list = (json.message?.content ?? '')
-      .split('\n')
-      .map((l) => l.trim().replace(/^[-·•]\s*/, '').replace(/^\d+[.、]\s*/, ''))
-      .filter((l) => l.length >= 4 && l.length <= 40)
-      .slice(0, 5)
-    audit('ai:extract', { n: list.length })
+    const text = (json.message?.content ?? '').trim()
+    let list: ExtractedTask[] = []
+    // 优先按 JSON 解析（容忍 ```json 包裹与前后杂文字）
+    const m = text.match(/\[[\s\S]*\]/)
+    if (m) {
+      try {
+        const arr = JSON.parse(m[0]) as Array<{ title?: unknown; detail?: unknown }>
+        list = (Array.isArray(arr) ? arr : [])
+          .map((x) => ({
+            title: String(x?.title ?? '').trim(),
+            detail: String(x?.detail ?? '').trim().slice(0, 80)
+          }))
+          .filter((x) => x.title.length >= 4 && x.title.length <= 40)
+          .slice(0, 5)
+      } catch { /* 落到行格式兜底 */ }
+    }
+    // 兜底：模型没按 JSON 输出，按旧「- 开头每行一条」格式降级（无 detail）
+    if (list.length === 0) {
+      list = text
+        .split('\n')
+        .map((l) => l.trim().replace(/^[-·•]\s*/, '').replace(/^\d+[.、]\s*/, ''))
+        .filter((l) => l.length >= 4 && l.length <= 40)
+        .slice(0, 5)
+        .map((t) => ({ title: t }))
+    }
+    audit('ai:extract', { n: list.length, json: m ? 1 : 0 })
     return list
   } catch (e) {
     audit('ai:extract-fail', { error: String((e as Error).message ?? e).slice(0, 80) })

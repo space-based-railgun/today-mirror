@@ -162,6 +162,14 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
       else if (pd.switchCount > 0) lines.push('今天节奏平稳，切换较少。')
     }
     if (profile.insights.length) lines.push(...profile.insights.map((i) => `· ${i}`))
+    // 主人身份卡自述：用户主动填写的背景，优先于行为推断展示
+    const id = getConfig().identity
+    if (id?.role?.trim() || id?.goals?.length) {
+      const parts: string[] = []
+      if (id?.role?.trim()) parts.push(id.role.trim())
+      if (id?.goals?.length) parts.push(`目标：${id.goals.join('、')}`)
+      lines.push(`· 主人自述：${parts.join('；')}（来自设置中的身份卡）`)
+    }
     knowText = lines.join('\n') || '画像积累中。'
     knowText += '\n（以上结论基于本机脱敏摘要推断，不代表精确事实，可在设置中重置画像。）'
   }
@@ -233,7 +241,7 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
   const openTasks = tasksFor(day).filter((t) => t.status === 'open')
   const taskItems: ReportSection['items'] = openTasks.map((t) => ({
     label: t.title,
-    value: t.source === 'auto' ? '提炼' : '手动',
+    value: t.source === 'auto' ? '提炼' : t.source === 'zhiyuan' ? '学伴' : '手动',
     sub: t.status === 'open' ? '' : '已完成'
   }))
   const nextDate = new Date(day + 'T12:00:00')
@@ -244,7 +252,7 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
   const planItems: ReportSection['items'] = nextPlan.slots.map((s) => ({
     label: `${s.start}–${s.end}`,
     value: '',
-    sub: s.title
+    sub: s.detail ? `${s.title} · ${s.detail}` : s.title
   }))
 
   // ---- 学习任务（L1：知源学伴下发）----

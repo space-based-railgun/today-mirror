@@ -45,6 +45,8 @@ export function SettingsPage() {
   const [modelDraft, setModelDraft] = useState('')
   const [aiHint, setAiHint] = useState('')
   const [petHint, setPetHint] = useState('')
+  const [idDraft, setIdDraft] = useState<{ nickname: string; role: string; schedule: string; notes: string } | null>(null)
+  const [idGoals, setIdGoals] = useState<string[]>([])
 
   const loadAudit = async () => setAuditLog(await api.getAudit())
 
@@ -57,8 +59,28 @@ export function SettingsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snap?.config.ai?.model])
 
+  // 身份卡草稿：配置变化时同步（提交后远端与草稿一致，不会打断输入）
+  const idSig = [
+    snap?.config.identity?.nickname ?? '', snap?.config.identity?.role ?? '',
+    snap?.config.identity?.schedule ?? '', snap?.config.identity?.notes ?? '',
+    (snap?.config.identity?.goals ?? []).join(',')
+  ].join('|')
+  useEffect(() => {
+    const id = snap?.config.identity ?? {}
+    setIdDraft({ nickname: id.nickname ?? '', role: id.role ?? '', schedule: id.schedule ?? '', notes: id.notes ?? '' })
+    setIdGoals(id.goals ?? [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idSig])
+
   if (!snap) return null
   const cfg = snap.config
+
+  const commitIdentity = (over?: { nickname?: string; role?: string; schedule?: string; notes?: string }) => {
+    if (!idDraft) return
+    const next = { ...idDraft, ...over }
+    if (over) setIdDraft(next)
+    void api.setGeneral({ identity: { ...next, goals: idGoals } }).then(() => refresh())
+  }
 
   const setEx = (patch: Partial<Exclusions>) => void api.setExclusions(patch as Record<string, string[]>).then(() => refresh())
 
@@ -165,6 +187,42 @@ export function SettingsPage() {
           <div className="set-row"><span className="lab">AI 说明</span>
             <span className="hint">启用后日报「一句话总结」与「对主人的认识」由本地模型生成；提示词只含脱敏统计聚合，全程 127.0.0.1，失败自动回退规则版</span>
           </div>
+          <div className="set-row"><span className="lab">主人身份卡</span>
+            <span className="hint">自述称呼/身份/目标/作息——日报「对主人的认识」、问答、任务提炼与计划排期都会参考；只存本机 config.json</span>
+          </div>
+          {idDraft && (
+            <>
+              <div className="set-row"><span className="lab">称呼</span>
+                <input placeholder="怎么称呼你（如：阿辰）" value={idDraft.nickname} style={{ width: 180 }}
+                  onChange={(e) => setIdDraft({ ...idDraft, nickname: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+                  onBlur={() => commitIdentity()} />
+                <span className="hint">填了之后 AI 用这个称呼叫你；留空则用「你」</span>
+              </div>
+              <div className="set-row"><span className="lab">身份</span>
+                <input placeholder="如：大三 · 备考期末" value={idDraft.role} style={{ width: 180 }}
+                  onChange={(e) => setIdDraft({ ...idDraft, role: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+                  onBlur={() => commitIdentity()} />
+              </div>
+              <div className="set-row"><span className="lab">当前目标</span>
+                <TagEditor values={idGoals} placeholder="加一个目标后回车"
+                  onChange={(v) => { setIdGoals(v); if (idDraft) void api.setGeneral({ identity: { ...idDraft, goals: v } }).then(() => refresh()) }} />
+              </div>
+              <div className="set-row"><span className="lab">作息偏好</span>
+                <input placeholder="如：7:30 起床，13:00 午休，24:00 前睡" value={idDraft.schedule} style={{ width: 240 }}
+                  onChange={(e) => setIdDraft({ ...idDraft, schedule: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+                  onBlur={() => commitIdentity()} />
+              </div>
+              <div className="set-row"><span className="lab">其它背景</span>
+                <input placeholder="项目 / 考试 / 偏好等上下文" value={idDraft.notes} style={{ width: 240 }}
+                  onChange={(e) => setIdDraft({ ...idDraft, notes: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+                  onBlur={() => commitIdentity()} />
+              </div>
+            </>
+          )}
           <div className="set-row"><span className="lab">桌宠联动</span>
             <div className={`toggle ${cfg.pet?.enabled ? 'on' : ''}`} onClick={() => void api.setGeneral({ pet: { enabled: !cfg.pet?.enabled } }).then(() => refresh())} />
             <button onClick={async () => {
