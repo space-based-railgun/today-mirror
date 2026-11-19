@@ -252,7 +252,7 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
   const planItems: ReportSection['items'] = nextPlan.slots.map((s) => ({
     label: `${s.start}–${s.end}`,
     value: '',
-    sub: s.detail ? `${s.title} · ${s.detail}` : s.title
+    sub: [s.title, s.detail, s.steps?.length ? `步骤：${s.steps.join(' → ')}` : ''].filter(Boolean).join(' · ')
   }))
 
   // ---- 学习任务（L1：知源学伴下发）----

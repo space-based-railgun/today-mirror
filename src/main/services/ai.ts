@@ -425,6 +425,53 @@ export interface InsightResult {
   tips: string[]
 }
 
+/** 批量生成任务的执行步骤（一次调用产出全部；失败返回 null 由调用方用规则模板兜底） */
+export async function aiTaskSteps(
+  tasks: Array<{ id: number; title: string; estMinutes?: number; source: string; subject?: string }>
+): Promise<Record<string, string[]> | null> {
+  const cfg = getConfig()
+  if (!cfg.ai?.enabled || !cfg.ai.model || tasks.length === 0) return null
+  const listText = tasks
+    .map((t) => `- id=${t.id}｜${t.source === 'zhiyuan' ? '学伴学习任务' : t.source === 'auto' ? '活动提炼任务' : '手动任务'}｜${t.title}${t.subject ? `｜科目 ${t.subject}` : ''}｜预估 ${t.estMinutes ?? 45} 分钟`)
+    .join('\n')
+  const prompt = `你是「今日镜」的本地任务教练。为下面每条任务生成 2-3 条执行步骤，每条步骤带分钟分配（各步分钟之和≈预估分钟）。
+要求：中文；步骤要具体可动手（学习类：概念回顾/例题精做/变式自测；编码/文档类：回到现场/推进改动/保存收尾）；严格输出 JSON 对象，键是任务 id（字符串），值是步骤字符串数组，格式 {"78":["概念回顾 15分钟","例题精做 25分钟","变式自测 20分钟"]}；不要 markdown 代码块、不要其他说明。
+任务列表：
+${listText}
+只输出 JSON 对象。`
+  try {
+    const res = await fetch(`${OLLAMA}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: cfg.ai.model,
+        messages: [{ role: 'user', content: prompt }],
+        stream: false,
+        options: { temperature: 0.4, num_predict: 700 }
+      }),
+      signal: AbortSignal.timeout(90000)
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const json = (await res.json()) as { message?: { content?: string } }
+    const text = (json.message?.content ?? '').trim()
+    const m = text.match(/\{[\s\S]*\}/)
+    if (!m) return null
+    const parsed = JSON.parse(m[0]) as Record<string, unknown>
+    const out: Record<string, string[]> = {}
+    for (const [k, v] of Object.entries(parsed)) {
+      if (Array.isArray(v)) {
+        const steps = v.map((x) => String(x).trim()).filter((x) => x.length > 0 && x.length <= 60).slice(0, 3)
+        if (steps.length >= 2) out[k] = steps
+      }
+    }
+    audit('ai:task-steps', { n: Object.keys(out).length })
+    return Object.keys(out).length > 0 ? out : null
+  } catch (e) {
+    audit('ai:task-steps-fail', { error: String((e as Error).message ?? e).slice(0, 80) })
+    return null
+  }
+}
+
 /** 解析模型输出为 { oneLiner, knowText, tips }。
  *  兼容：标准三段（===观察===/===建议===）；缺失分隔符时按行前缀（总结/观察/建议）容错解析 */
 export function parseInsight(raw: string): InsightResult | null {

@@ -264,6 +264,11 @@ export function TasksPlanCard({ events, highlights, profile }: { events: Unified
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="plan-title">{s.title}</div>
                     {s.detail && <div style={{ fontSize: 10.5, color: 'var(--faint)', marginTop: 2 }}>{s.detail}</div>}
+                    {s.steps?.length ? (
+                      <div style={{ fontSize: 11, color: 'var(--dim)', marginTop: 3, lineHeight: 1.5 }}>
+                        {s.steps.map((st, k) => <div key={k}>{k + 1}. {st}</div>)}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               ))

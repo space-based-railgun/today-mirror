@@ -334,6 +334,8 @@ export interface PlanSlot {
   taskId?: number
   /** 排期依据说明（预估时长/时段来源等） */
   detail?: string
+  /** 执行步骤（带分钟分配，规则模板或 AI 生成） */
+  steps?: string[]
 }
 
 export interface PlanData {
