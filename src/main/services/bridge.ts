@@ -17,6 +17,11 @@ import { dayBounds } from './time'
 import { audit } from './audit'
 import { getCurrentDataDir } from './dataDir'
 import { receiveTasks } from './taskBridge'
+import { listTasks } from './store'
+import { setFocusMode } from './petBridge'
+import { petShowBubble } from './petBubble'
+
+let focusResetTimer: NodeJS.Timeout | null = null
 
 const API_VERSION = '1.1'
 const MAX_REQ_PER_MIN = 30
@@ -385,6 +390,22 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
 
     // L1：学伴下发任务。任务与采集授权无关，采集暂停时仍可接收/提醒
     if (req.method === 'POST') {
+      if (url.pathname === '/bridge/focus/start') {
+        // L1 结合器：学伴一键指挥今日镜进入专注（气泡 + 专注安静模式，到期自动解除）
+        let body: Record<string, unknown> = {}
+        try {
+          body = JSON.parse(await readBody(req)) as Record<string, unknown>
+        } catch { /* 允许空体 */ }
+        const minutes = Math.max(5, Math.min(180, Math.round(Number(body.minutes ?? 25)) || 25))
+        const label = String(body.label ?? '').trim().slice(0, 60)
+        setFocusMode(true)
+        if (focusResetTimer) clearTimeout(focusResetTimer)
+        focusResetTimer = setTimeout(() => setFocusMode(false), minutes * 60_000)
+        petShowBubble(`开始专注：${label || '学习'} · ${minutes} 分钟\n这段时间安静陪伴，完成后记得回来勾掉它 ✅`, '今日镜 · 专注', Math.min(15_000, 8_000 + minutes * 50))
+        audit('bridge:focus-start', { minutes, label: label.slice(0, 40) })
+        sendJson(res, 200, { ok: true, minutes })
+        return
+      }
       if (url.pathname !== '/bridge/tasks') {
         sendJson(res, 404, { error: '未知接口' })
         return
@@ -402,6 +423,20 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
       } catch (e) {
         sendJson(res, 400, { error: String((e as Error)?.message ?? e).slice(0, 160) })
       }
+      return
+    }
+
+    // L1 结合器：学伴回查下发任务的今日镜侧状态（进行中/已完成/证据分钟）
+    if (req.method === 'GET' && url.pathname === '/bridge/tasks/status') {
+      const day = url.searchParams.get('day') ?? todayStr()
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+        sendJson(res, 400, { error: 'day 格式应为 YYYY-MM-DD' })
+        return
+      }
+      const items = listTasks(day, true)
+        .filter((t) => t.source === 'zhiyuan' && t.externalId)
+        .map((t) => ({ externalId: t.externalId, status: t.status, evidenceMinutes: t.evidenceMinutes ?? null }))
+      sendJson(res, 200, { ok: true, day, items })
       return
     }
 
