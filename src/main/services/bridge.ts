@@ -3,6 +3,7 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
+import { Notification } from 'electron'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type {
   BridgeDailyResponse,
@@ -19,7 +20,6 @@ import { getCurrentDataDir } from './dataDir'
 import { receiveTasks } from './taskBridge'
 import { listTasks } from './store'
 import { setFocusMode } from './petBridge'
-import { petShowBubble } from './petBubble'
 
 let focusResetTimer: NodeJS.Timeout | null = null
 
@@ -401,7 +401,13 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
         setFocusMode(true)
         if (focusResetTimer) clearTimeout(focusResetTimer)
         focusResetTimer = setTimeout(() => setFocusMode(false), minutes * 60_000)
-        petShowBubble(`开始专注：${label || '学习'} · ${minutes} 分钟\n这段时间安静陪伴，完成后记得回来勾掉它 ✅`, '今日镜 · 专注', Math.min(15_000, 8_000 + minutes * 50))
+        // 专注提醒走系统通知，不依赖桌宠（鲸语联动开关开启时 petBridge 会自行叠加气泡）
+        if (Notification.isSupported()) {
+          new Notification({
+            title: '今日镜 · 专注开始',
+            body: `${label || '学习'} · ${minutes} 分钟（安静模式已开启，完成后来勾掉任务）`
+          }).show()
+        }
         audit('bridge:focus-start', { minutes, label: label.slice(0, 40) })
         sendJson(res, 200, { ok: true, minutes })
         return
