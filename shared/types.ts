@@ -92,6 +92,70 @@ export interface AppConfig {
     schedule?: string
     notes?: string
   }
+  /** 系统通知摘要（可选）：只读 Windows 通知数据库的副本，生成摘要与历史；默认关闭 */
+  notifyWatch?: { enabled: boolean }
+  /** 首页天气卡（可选）：手动城市，Open-Meteo 免密钥；只发送城市坐标 */
+  weather?: { enabled: boolean; city: string; lat?: number; lon?: number }
+}
+
+// ---------- 系统通知摘要 / 天气 / 首页简报 ----------
+export interface NotifItem {
+  id: string
+  /** 到达时间 epoch ms */
+  ts: number
+  app: string
+  title: string
+  body: string
+  important: boolean
+}
+
+export interface NotifDigest {
+  enabled: boolean
+  available: boolean
+  lastSync: number
+  error?: string
+  todayCount: number
+  total: number
+  highlights: NotifItem[]
+  items: NotifItem[]
+}
+
+export interface WeatherCurrent {
+  temp: number
+  feels: number
+  code: number
+  text: string
+  humidity: number
+  wind: number
+}
+
+export interface WeatherDay {
+  date: string
+  max: number
+  min: number
+  code: number
+  text: string
+  pop: number
+}
+
+export interface WeatherNow {
+  ok: boolean
+  enabled: boolean
+  city: string
+  updatedAt: number
+  stale?: boolean
+  error?: string
+  current?: WeatherCurrent
+  days: WeatherDay[]
+  advice: string
+}
+
+export interface GeoResult {
+  found: boolean
+  name?: string
+  lat?: number
+  lon?: number
+  error?: string
 }
 
 /** 同名进程组的资源统计 */
@@ -665,6 +729,11 @@ export const IPC = {
   getReminders: 'reminders:get',
   dismissReminder: 'reminders:dismiss',
   reminderAction: 'reminders:action',
+  notifyDigest: 'notify:digest',
+  notifyScan: 'notify:scan',
+  weatherNow: 'weather:now',
+  geocodeCity: 'weather:geocode',
+  quickAsk: 'assistant:quick-ask',
   openExternal: 'shell:open-external',
   chooseFile: 'dialog:choose-file',
   pushEvents: 'push:events',
@@ -698,7 +767,9 @@ export function defaultConfig(): AppConfig {
     pet: { enabled: true },
     bridge: { enabled: false },
     energy: { enabled: false, intervalSec: 5 },
-    identity: {}
+    identity: {},
+    notifyWatch: { enabled: false },
+    weather: { enabled: false, city: '' }
   }
 }
 

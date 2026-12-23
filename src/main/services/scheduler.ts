@@ -16,6 +16,7 @@ import { buildPlan } from './plan'
 import { setFocusMode, petSleepNudge } from './petBridge'
 import { pickTop3Tasks, autoStaleSweep, setTaskRemind } from './tasks'
 import { flushOutbox } from './taskBridge'
+import { syncNotifications } from './notifications'
 
 const flags = {
   reportDay: '',
@@ -33,6 +34,7 @@ const flags = {
 let lastDay = ''
 let timer: NodeJS.Timeout | null = null
 let reminderTick = 0
+let notifyTick = 0
 
 function prevDayStr(): string {
   const d = new Date()
@@ -265,6 +267,13 @@ function tick(onDayChange: () => void): void {
 
   // 备忘录周期提醒（20 秒粒度，到点即触发）
   memoRemindersTick()
+
+  // 系统通知摘要：约每 60 秒同步一次（仅开关打开且采集运行时读取本机通知库副本）
+  notifyTick++
+  if (notifyTick >= 3) {
+    notifyTick = 0
+    syncNotifications()
+  }
 
   // 每 5 分钟：周期提醒（久坐/切换/无事件）
   reminderTick++

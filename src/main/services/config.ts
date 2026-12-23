@@ -64,6 +64,17 @@ function mergeDefaults(base: AppConfig, patch: Partial<AppConfig>): AppConfig {
     pythonPath: patch.energy?.pythonPath ?? baseEnergy.pythonPath
   }
   out.identity = { ...(base.identity ?? {}), ...(patch.identity ?? {}) }
+  const baseNotify = base.notifyWatch ?? { enabled: false }
+  out.notifyWatch = { enabled: patch.notifyWatch?.enabled ?? baseNotify.enabled }
+  const baseWeather = base.weather ?? { enabled: false, city: '' }
+  const city = patch.weather?.city ?? baseWeather.city
+  const changedCity = patch.weather?.city !== undefined && patch.weather.city !== baseWeather.city
+  out.weather = {
+    enabled: patch.weather?.enabled ?? baseWeather.enabled,
+    city,
+    lat: patch.weather?.lat ?? (changedCity ? undefined : baseWeather.lat),
+    lon: patch.weather?.lon ?? (changedCity ? undefined : baseWeather.lon)
+  }
   return out
 }
 
@@ -143,15 +154,17 @@ export function setDnd(patch: Partial<AppConfig['dnd']>): void {
 
 export function setGeneral(
   patch: Partial<
-    Pick<AppConfig, 'reportTime' | 'cleanupTime' | 'fileShowNames' | 'ocrIntervalMin' | 'chatExportPath' | 'highContrast' | 'wizardDone' | 'exportDir' | 'ai' | 'pet' | 'bridge' | 'energy' | 'identity' | 'memoAutoBrowser' | 'memoAutoTasks'>
+    Pick<AppConfig, 'reportTime' | 'cleanupTime' | 'fileShowNames' | 'ocrIntervalMin' | 'chatExportPath' | 'highContrast' | 'wizardDone' | 'exportDir' | 'ai' | 'pet' | 'bridge' | 'energy' | 'identity' | 'memoAutoBrowser' | 'memoAutoTasks' | 'notifyWatch' | 'weather'>
   >
 ): void {
-  // pet/ai/bridge/energy/identity 是嵌套对象，浅 Object.assign 会整块覆盖（toggle enabled 会冲掉路径），先深合并
+  // pet/ai/bridge/energy/identity/notifyWatch/weather 是嵌套对象，浅 Object.assign 会整块覆盖（toggle enabled 会冲掉路径），先深合并
   if (patch.pet) patch = { ...patch, pet: { ...data.pet, ...patch.pet } }
   if (patch.ai) patch = { ...patch, ai: { ...data.ai, ...patch.ai } }
   if (patch.bridge) patch = { ...patch, bridge: { ...data.bridge, ...patch.bridge } }
   if (patch.energy) patch = { ...patch, energy: { ...(data.energy ?? { enabled: false }), ...patch.energy } }
   if (patch.identity) patch = { ...patch, identity: { ...data.identity, ...patch.identity } }
+  if (patch.notifyWatch) patch = { ...patch, notifyWatch: { ...(data.notifyWatch ?? { enabled: false }), ...patch.notifyWatch } }
+  if (patch.weather) patch = { ...patch, weather: { ...(data.weather ?? { enabled: false, city: '' }), ...patch.weather } }
   Object.assign(data, patch)
   saveFile()
   audit('switch:general', { keys: Object.keys(patch) })

@@ -83,6 +83,11 @@ const api = {
   getReminders: () => ipcRenderer.invoke(IPC.getReminders),
   dismissReminder: (id: string) => ipcRenderer.invoke(IPC.dismissReminder, id),
   reminderAction: (action: string) => ipcRenderer.invoke(IPC.reminderAction, action),
+  notifyDigest: () => ipcRenderer.invoke(IPC.notifyDigest),
+  notifyScan: () => ipcRenderer.invoke(IPC.notifyScan),
+  weatherNow: (force?: boolean) => ipcRenderer.invoke(IPC.weatherNow, force),
+  geocodeCity: (name: string) => ipcRenderer.invoke(IPC.geocodeCity, name),
+  quickAsk: (q: string) => ipcRenderer.invoke(IPC.quickAsk, q),
 
   // 系统
   openExternal: (url: string) => ipcRenderer.invoke(IPC.openExternal, url),

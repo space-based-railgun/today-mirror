@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChatTurn, HighlightSet, PlanData, ProfileData, TaskItem, UnifiedEvent } from '../../../../shared/types'
 import { api } from '../api'
+import { useApp } from '../state'
 import { buildRadarAxes, buildHeatmap, weekTrend } from '../stats'
 import { RadarChart, RadarLegend, DonutChart, WeekBars, Heatmap } from './charts'
 import { Timeline } from './Timeline'
@@ -15,6 +16,7 @@ export function TasksPlanCard({events,highlights,profile,tab,setTab,hour,clearHo
   setTab:(tab:Tab)=>void;hour?:number;clearHour:()=>void
 }){
   const [pin,setPinned]=useState(()=>Number(sessionStorage.getItem('nextTask'))||0)
+  const { snap } = useApp()
   const setPin=(id:number)=>{setPinned(id);sessionStorage.setItem('nextTask',String(id))}
   const entry=useRef<HTMLInputElement>(null)
   const revision=useRef(0)
@@ -80,16 +82,49 @@ export function TasksPlanCard({events,highlights,profile,tab,setTab,hour,clearHo
     }
   }, [])
 
-  const ask = async () => {
-    const text = question.trim()
+  const askText = async (raw: string) => {
+    const text = raw.trim()
     if (!text || thinking) return
     const history = turns.slice(-6).map((t) => ({ role: t.role, content: t.content }))
     setTurns((prev) => [...prev, { role: 'user', content: text }])
     setQuestion('')
-    const r = await api.chatAsk(text, history)
-    streamingRef.current = { requestId: r.requestId, content: '' }
-    setStreaming({ requestId: r.requestId, content: '' })
+    if (!snap?.config.ai?.enabled) {
+      try {
+        const answer = await api.quickAsk(text)
+        setTurns((prev) => [...prev, { role: 'assistant', content: answer }])
+      } catch {
+        setTurns((prev) => [...prev, { role: 'assistant', content: '规则版速答暂时不可用，请稍后重试。' }])
+      }
+      return
+    }
+    try {
+      const r = await api.chatAsk(text, history)
+      streamingRef.current = { requestId: r.requestId, content: '' }
+      setStreaming({ requestId: r.requestId, content: '' })
+    } catch {
+      // 本地模型不可用：回退规则速答，保证「问今日镜」始终可用
+      try {
+        const answer = await api.quickAsk(text)
+        setTurns((prev) => [...prev, { role: 'assistant', content: answer }])
+      } catch {
+        setTurns((prev) => [...prev, { role: 'assistant', content: '问答暂时不可用，请检查 Ollama 是否运行，或稍后重试。' }])
+      }
+    }
   }
+  const ask = () => void askText(question)
+
+  // 首页简报「问今日镜」入口：切到问答页签并直接提问（每次渲染刷新监听，闭包始终最新）
+  useEffect(() => {
+    const onAsk = (e: Event) => {
+      const q = (e as CustomEvent<{ q?: string }>).detail?.q
+      if (typeof q === 'string' && q.trim()) {
+        setTab('chat')
+        void askText(q)
+      }
+    }
+    window.addEventListener('today-ask', onAsk)
+    return () => window.removeEventListener('today-ask', onAsk)
+  })
 
   const reloadTasks = useCallback(async () => {
     const token=++revision.current
@@ -255,8 +290,8 @@ export function TasksPlanCard({events,highlights,profile,tab,setTab,hour,clearHo
             <div style={{ flex: 1, overflow: 'hidden auto' }}>
               {turns.length === 0 && (
                 <div className="empty-hint">
-                  问今天/昨天/本周做了什么、任务进展、计划安排……本地模型基于你的脱敏活动数据回答（不联网）。
-                  <br />例：「我昨天下午在忙什么」「本周专注比平时多吗」「帮我看看明天的计划合理吗」
+                  问今天/昨天做了什么、任务进展、计划安排……{snap?.config.ai?.enabled ? '本地模型基于你的脱敏活动数据回答（不联网）。' : '未启用本地模型时按本机规则速答（任务 / 专注时长 / 明天安排 / 通知 / 天气 / 提醒）。'}
+                  <br />例：「我昨天下午在忙什么」「明天有什么安排」「我今天专注了多久」
                 </div>
               )}
               {turns.map((t, i) => (

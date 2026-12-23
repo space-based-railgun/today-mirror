@@ -5,6 +5,7 @@ import { CATEGORY_ORDER } from '../../../../shared/types'
 import { api } from '../api'
 import { useApp } from '../state'
 import { SwitchCard } from '../components/SwitchCards'
+import { CITY_PRESETS, findCityPreset } from '../../../../shared/weather'
 
 type AuditEntry = { ts: number; action: string; detail: Record<string, unknown> }
 
@@ -48,6 +49,10 @@ export function SettingsPage() {
   const [idDraft, setIdDraft] = useState<{ nickname: string; role: string; schedule: string; notes: string } | null>(null)
   const [idGoals, setIdGoals] = useState<string[]>([])
   const [scriptDraft, setScriptDraft] = useState('')
+  const [notifyHint, setNotifyHint] = useState('')
+  const [notifyBusy, setNotifyBusy] = useState(false)
+  const [weatherHint, setWeatherHint] = useState('')
+  const [cityDraft, setCityDraft] = useState('')
 
   const loadAudit = async () => setAuditLog(await api.getAudit())
 
@@ -64,6 +69,11 @@ export function SettingsPage() {
     setScriptDraft(snap?.config.energy?.scriptPath ?? '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snap?.config.energy?.scriptPath])
+
+  useEffect(() => {
+    setCityDraft(snap?.config.weather?.city ?? '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snap?.config.weather?.city])
 
   // 身份卡草稿：配置变化时同步（提交后远端与草稿一致，不会打断输入）
   const idSig = [
@@ -89,6 +99,42 @@ export function SettingsPage() {
   }
 
   const setEx = (patch: Partial<Exclusions>) => void api.setExclusions(patch as Record<string, string[]>).then(() => refresh())
+
+  const scanNotify = async () => {
+    if (notifyBusy) return
+    setNotifyBusy(true)
+    try {
+      const d = await api.notifyScan()
+      setNotifyHint(d.error ? `读取失败：${d.error}` : `已扫描：今日 ${d.todayCount} 条，缓存共 ${d.total} 条`)
+    } catch {
+      setNotifyHint('扫描失败，请稍后重试')
+    } finally {
+      setNotifyBusy(false)
+    }
+  }
+
+  const saveCity = async () => {
+    const name = cityDraft.trim()
+    if (!name) { setWeatherHint('请填写城市名，如：昆明'); return }
+    const preset = findCityPreset(name)
+    const geo = preset
+      ? { found: true as const, name: preset.name, lat: preset.lat, lon: preset.lon }
+      : await api.geocodeCity(name)
+    if (!geo.found || geo.lat === undefined || geo.lon === undefined) {
+      setWeatherHint(geo.error ?? '没找到这个城市，换个更常见的写法试试')
+      return
+    }
+    await api.setGeneral({
+      weather: { enabled: cfg.weather?.enabled ?? false, city: geo.name ?? name, lat: geo.lat, lon: geo.lon }
+    })
+    await refresh()
+    const w = await api.weatherNow(true)
+    setWeatherHint(
+      w.ok && w.current
+        ? `已保存：${w.city} 现在 ${Math.round(w.current.temp)}℃ ${w.current.text}`
+        : `位置已保存，但暂时取不到天气：${w.error ?? '网络不可用'}`
+    )
+  }
 
   const runConfirmed = async (action: string, fn: () => Promise<unknown>, doneMsg?: string) => {
     if (confirmAction !== action) {
@@ -247,6 +293,38 @@ export function SettingsPage() {
           <div className="set-row"><span className="lab">授权向导</span>
             <button onClick={() => void api.setGeneral({ wizardDone: false }).then(() => refresh())}>重新运行向导</button>
             <span className="hint">重走 7 类逐项授权（不会清数据）</span>
+          </div>
+        </div>
+
+        {/* 首页简报 · 可选数据源（系统通知摘要 / 天气） */}
+        <div className="glass hud set-card">
+          <h3>首页简报 · 可选数据源</h3>
+          <div className="set-row"><span className="lab">系统通知摘要</span>
+            <div className={`toggle ${cfg.notifyWatch?.enabled ? 'on' : ''}`} onClick={() => void api.setGeneral({ notifyWatch: { enabled: !cfg.notifyWatch?.enabled } }).then(() => refresh())} />
+            <button disabled={!cfg.notifyWatch?.enabled || notifyBusy} onClick={() => void scanNotify()}>{notifyBusy ? '扫描中…' : '立即扫描'}</button>
+            <span className="hint">
+              只读 Windows 通知数据库的副本（%LOCALAPPDATA%\Microsoft\Windows\Notifications），提取标题与正文生成「通知摘要」与历史；
+              需总开关处于采集运行中，默认关闭，不联网，最多保留 7 天，命中验证码/卡号/令牌的通知整条跳过。{notifyHint && ` · ${notifyHint}`}
+            </span>
+          </div>
+          <div className="set-row"><span className="lab">天气</span>
+            <div className={`toggle ${cfg.weather?.enabled ? 'on' : ''}`} onClick={() => {
+              if (!cfg.weather?.city) setWeatherHint('开启后请填写并保存城市')
+              void api.setGeneral({ weather: { enabled: !cfg.weather?.enabled } }).then(() => refresh())
+            }} />
+            <input
+              list="brief-city-presets"
+              placeholder="城市（如 昆明）"
+              value={cityDraft}
+              style={{ width: 130 }}
+              onChange={(e) => setCityDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void saveCity() }}
+            />
+            <datalist id="brief-city-presets">{CITY_PRESETS.map((c) => <option key={c.name} value={c.name} />)}</datalist>
+            <button onClick={() => void saveCity()}>保存城市</button>
+            <span className="hint">
+              首页简报显示当前/今天/明天天气与穿衣建议；仅将城市名与坐标发往 Open-Meteo 获取天气，不含任何本机数据，内存缓存 30 分钟。{weatherHint && ` · ${weatherHint}`}
+            </span>
           </div>
         </div>
 

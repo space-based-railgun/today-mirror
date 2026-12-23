@@ -11,7 +11,7 @@ import type { Memo, MemoReminder } from '../../../shared/types'
 import type { AgendaDraft, TaskItem } from '../../../shared/types'
 import { at, sameTitle, validate } from '../../../shared/agenda'
 import { dateKey, shiftDate } from '../../../shared/usage'
-import type { UnifiedEvent, ReportData, ProfileData, HotspotSnapshot, ReminderItem, SourceType, PowerSample, EnergyToday } from '../../../shared/types'
+import type { UnifiedEvent, ReportData, ProfileData, HotspotSnapshot, ReminderItem, SourceType, PowerSample, EnergyToday, NotifItem } from '../../../shared/types'
 
 let db: DatabaseSync | null = null
 let dbFile = ''
@@ -165,6 +165,16 @@ export function openStore(userDataDir: string): void {
       apps TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_energy_day ON energy_samples(day, ts);
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      ts INTEGER NOT NULL,
+      day TEXT NOT NULL,
+      app TEXT NOT NULL,
+      title_enc TEXT NOT NULL,
+      body_enc TEXT NOT NULL,
+      important INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_notif_ts ON notifications(ts);
   `)
   // 旧库迁移：已存在的库补列（已存在则忽略）
   try {
@@ -1236,4 +1246,71 @@ export function aggregateEnergy(
     return acc.snapshot(capacityWh, windowMs)
   }
   return energy.snapshot(capacityWh, windowMs)
+}
+
+// ---------- 系统通知摘要（可选数据源，标题/正文加密存储，保留 7 天） ----------
+
+export interface NotifRowInput {
+  id: string
+  ts: number
+  day: string
+  app: string
+  title: string
+  body: string
+  important: boolean
+}
+
+export function insertNotifications(rows: NotifRowInput[]): number {
+  if (!db || !rows.length) return 0
+  const stmt = db.prepare(
+    'INSERT OR IGNORE INTO notifications (id, ts, day, app, title_enc, body_enc, important) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  )
+  let added = 0
+  db.exec('BEGIN')
+  try {
+    for (const r of rows) {
+      const res = stmt.run(r.id, r.ts, r.day, r.app, encryptField(r.title), encryptField(r.body), r.important ? 1 : 0)
+      if (Number(res.changes) > 0) added++
+    }
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+  return added
+}
+
+export function listNotifications(limit = 80): NotifItem[] {
+  if (!db) return []
+  const n = Math.max(1, Math.min(500, Math.round(limit)))
+  const rows = db.prepare('SELECT * FROM notifications ORDER BY ts DESC LIMIT ?').all(n) as unknown as Array<{
+    id: string
+    ts: number
+    app: string
+    title_enc: string
+    body_enc: string
+    important: number
+  }>
+  return rows.map((r) => ({
+    id: r.id,
+    ts: Number(r.ts),
+    app: r.app,
+    title: decryptField(r.title_enc),
+    body: decryptField(r.body_enc),
+    important: !!r.important
+  }))
+}
+
+export function countNotificationsSince(fromTs: number, toTs: number): number {
+  if (!db) return 0
+  const r = db.prepare('SELECT COUNT(*) AS c FROM notifications WHERE ts >= ? AND ts < ?').get(fromTs, toTs) as
+    | { c: number }
+    | undefined
+  return Number(r?.c ?? 0)
+}
+
+export function pruneNotifications(beforeTs: number): number {
+  if (!db) return 0
+  const res = db.prepare('DELETE FROM notifications WHERE ts < ?').run(beforeTs)
+  return Number(res.changes)
 }

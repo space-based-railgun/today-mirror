@@ -20,7 +20,10 @@ import type {
   CategoryKey,
   AuthLevel,
   PowerSample,
-  EnergyToday
+  EnergyToday,
+  NotifDigest,
+  WeatherNow,
+  GeoResult
 } from '../../../shared/types'
 
 import type { RequestKey,WorkspaceCommands } from '../../../shared/workspace'
@@ -88,6 +91,13 @@ export const api = {
   getReminders: () => window.today.getReminders() as Promise<ReminderItem[]>,
   dismissReminder: (id: string) => window.today.dismissReminder(id) as Promise<boolean>,
   reminderAction: (action: string) => window.today.reminderAction(action) as Promise<boolean>,
+
+  // 首页简报：通知摘要 / 天气 / 规则速答
+  notifyDigest: () => window.today.notifyDigest() as Promise<NotifDigest>,
+  notifyScan: () => window.today.notifyScan() as Promise<NotifDigest>,
+  weatherNow: (force?: boolean) => window.today.weatherNow(force) as Promise<WeatherNow>,
+  geocodeCity: (name: string) => window.today.geocodeCity(name) as Promise<GeoResult>,
+  quickAsk: (q: string) => window.today.quickAsk(q) as Promise<string>,
 
   openExternal: (url: string) => window.today.openExternal(url) as Promise<boolean>,
   chooseFile: () => window.today.chooseFile() as Promise<string | null>,

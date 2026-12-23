@@ -6,6 +6,7 @@ import { useApp } from '../state'
 import { MiniSwitchRow } from '../components/SwitchCards'
 import type {DeskRequest} from '../../../../shared/brief'
 import {DayDesk} from '../components/DayDesk'
+import {HomeBrief} from '../components/HomeBrief'
 import { TasksPlanCard } from '../components/TasksPlanCard'
 import { ReminderStack } from '../components/ReminderStack'
 import { ExternalHotspotPanel } from '../components/Panels'
@@ -184,6 +185,7 @@ export function Dashboard({go,startTasks,plan,read}:Nav & {startTasks:boolean;pl
       <button className="primary" onClick={()=>go('assistant')}>✦ 私人助理</button>
       <button className="jump" onClick={()=>go('inbox')}><Icon name="inbox"/>{reminders.length?'查看 '+reminders.length+' 条提醒':'暂无提醒'}</button>
     </div>
+    <HomeBrief go={go} ask={(q)=>{ setTab('chat'); window.dispatchEvent(new CustomEvent('today-ask',{detail:{q}})) }}/>
     <DayDesk plan={plan} read={read} assistant={()=>plan({drafts:[],notice:''})}/>
     <div className="home-grid">
       <Activity usage={usage} go={go} selected={hour} select={next=>{

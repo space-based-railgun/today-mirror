@@ -28,6 +28,9 @@ import { petShowBubble } from './services/petBubble'
 import { iconPng, TRAY_COLORS } from './services/icons'
 import { parseChatExport, chatEventsFromParse } from './services/sensors/chatAdapter'
 import { ollamaStatus, chatAskStream, abortChat } from './services/ai'
+import { getNotifyDigest, syncNotifications } from './services/notifications'
+import { geocodeCity, weatherNow } from './services/weather'
+import { quickAsk } from './services/quickAsk'
 import { randomUUID } from 'node:crypto'
 import { initDataDir, getCurrentDataDir, migrateDataDir } from './services/dataDir'
 import { getBridgeStatus, stopBridge, syncBridge } from './services/bridge'
@@ -300,6 +303,11 @@ function registerIpc(): void {
     if (patch && typeof patch === 'object' && 'bridge' in patch) syncBridge(defaultUserDataDir)
     // 能耗采样开关变更：拉起/停止采样子进程
     if (patch && typeof patch === 'object' && 'energy' in patch) manager?.reloadEnergy()
+    // 系统通知摘要开启：稍后立即扫描一次
+    if (patch && typeof patch === 'object' && 'notifyWatch' in patch) {
+      const nw = (patch as { notifyWatch?: { enabled?: boolean } }).notifyWatch
+      if (nw?.enabled) setTimeout(() => { syncNotifications(true) }, 80)
+    }
     notifyStateChange()
     return buildSnapshot()
   })
@@ -483,6 +491,16 @@ function registerIpc(): void {
   ipcMain.handle(IPC.planGenerate, (_e, day?: string) => buildPlan(day ?? todayStr()))
   ipcMain.handle(IPC.searchRun, async (_e, query: string) => runSearch(String(query ?? '').slice(0, 120)))
 
+  // 首页简报：通知摘要 / 天气 / 规则版速答
+  ipcMain.handle(IPC.notifyDigest, () => getNotifyDigest())
+  ipcMain.handle(IPC.notifyScan, () => {
+    syncNotifications(true)
+    return getNotifyDigest()
+  })
+  ipcMain.handle(IPC.weatherNow, (_e, force?: boolean) => weatherNow(force === true))
+  ipcMain.handle(IPC.geocodeCity, (_e, name: string) => geocodeCity(String(name ?? '')))
+  ipcMain.handle(IPC.quickAsk, (_e, q: string) => quickAsk(String(q ?? '')))
+
   // 提醒附带的一键动作
   ipcMain.handle(IPC.reminderAction, (_e, action: string) => {
     if (action === 'clear-clipboard') {
@@ -585,6 +603,7 @@ void app.whenReady()
   startScheduler(() => manager?.sync())
   // L1：上次退出前未送达的证据回写，启动后自动补交
   void flushOutbox()
+  syncNotifications()
   // 晨间简报：解锁/唤醒时推送（05:00–12:00，每天一次）
   powerMonitor.on('lock-screen', () => {blockSession({locked:true});manager?.setSessionState({locked: true})})
   powerMonitor.on('suspend', () => {blockSession({sleeping:true});manager?.setSessionState({sleeping: true})})

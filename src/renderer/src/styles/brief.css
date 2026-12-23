@@ -1,0 +1,69 @@
+/* 首页简报卡：问候 / 重点关注 / 问今日镜 / 天气 / 通知摘要 */
+.brief{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
+.brief.brief-solo{grid-template-columns:1fr}
+.brief-main{padding:20px 24px;display:flex;flex-direction:column;gap:14px;background:radial-gradient(ellipse at 8% 0%,rgba(34,211,238,.10),transparent 55%),var(--panel)}
+.brief-hi{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.brief-hi h2{font-size:25px;line-height:1.3;letter-spacing:.5px;font-weight:600;background:linear-gradient(90deg,var(--text),#9fe8f5 60%,#c9b8ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.brief-hi p{margin-top:5px;font-size:13px;color:var(--dim)}
+.brief-label{font-size:12px;letter-spacing:1.5px;color:var(--faint);margin-bottom:4px}
+.brief-empty{margin:2px 0;font-size:13px;line-height:1.7;color:var(--dim)}
+.brief-warn{display:block;margin-top:6px;font-size:11px;color:var(--warn)}
+
+/* 重点关注 */
+.brief-focus-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;margin-top:6px;background:rgba(8,14,30,.38);border:1px solid transparent;border-radius:10px;color:var(--text);cursor:pointer}
+.brief-focus-row:hover{border-color:var(--border);background:var(--panel-hover)}
+.brief-tag{flex-shrink:0;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--border);letter-spacing:.5px}
+.tone-cyan .brief-tag{color:var(--cyan);border-color:rgba(34,211,238,.35);background:var(--cyan-soft)}
+.tone-violet .brief-tag{color:var(--violet);border-color:rgba(167,139,250,.35);background:var(--violet-soft)}
+.tone-warn .brief-tag{color:var(--warn);border-color:rgba(251,191,36,.35)}
+.tone-bad .brief-tag{color:#fca5a5;border-color:rgba(248,113,113,.35)}
+.brief-focus-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+
+/* 问今日镜 */
+.brief-ask{display:flex;align-items:center;gap:8px;background:#121a1f;border:1px solid var(--border);border-radius:12px;padding:4px 6px 4px 12px}
+.brief-ask:focus-within{border-color:#79dfba69}
+.brief-spark{color:var(--violet);font-size:14px}
+.brief-ask input{flex:1;min-width:0;border:none;background:transparent;box-shadow:none;padding:8px 4px;font-size:14px}
+.brief-ask button.primary:not(:disabled){background:var(--cyan);color:#132621;font-weight:600}
+.brief-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
+.brief-chip{font-size:12px;padding:5px 11px;border-radius:999px;background:rgba(34,211,238,.07);border:1px solid rgba(34,211,238,.2);color:#a9d9e6;cursor:pointer}
+.brief-chip:hover{background:var(--cyan-soft);color:var(--cyan);border-color:rgba(34,211,238,.45)}
+
+/* 右侧：天气 + 通知摘要 */
+.brief-side{display:flex;flex-direction:column;gap:16px;min-width:0}
+.brief-card{padding:14px 16px}
+.brief-city{margin-left:auto;font-size:12px;color:var(--dim)}
+.brief-more{margin-left:auto;font-size:12px;color:var(--cyan)}
+.wx-now{display:flex;align-items:center;gap:14px}
+.wx-now b{font-size:34px;line-height:1;font-weight:600;color:#cfeeff}
+.wx-now strong{display:block;font-size:15px}
+.wx-now small{display:block;margin-top:4px;font-size:12px;color:var(--dim)}
+.wx-days{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.wx-day{padding:8px 10px;border-radius:10px;background:rgba(8,14,30,.38);border:1px solid rgba(103,232,249,.08);font-size:12px;display:flex;flex-direction:column;gap:3px}
+.wx-day span{color:var(--faint)}
+.wx-day strong{font-size:13px;font-weight:500}
+.wx-day em{font-style:normal;color:var(--dim)}
+.wx-advice{margin-top:10px;font-size:12px;line-height:1.7;color:var(--dim)}
+
+/* 通知摘要 */
+.ntf-row{display:flex;align-items:flex-start;gap:10px;width:100%;text-align:left;padding:9px 4px;border:none;border-top:1px solid rgba(255,255,255,.05);background:transparent;color:var(--text);cursor:pointer}
+.ntf-row:first-of-type{border-top:none}
+.ntf-row:hover{background:transparent;color:var(--cyan)}
+.ntf-app{flex-shrink:0;max-width:84px;font-size:11px;padding:2px 7px;border-radius:6px;background:var(--violet-soft);border:1px solid rgba(167,139,250,.25);color:#cbb9ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ntf-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.ntf-body strong{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ntf-body small{font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ntf-row time{flex-shrink:0;font-size:11px;color:var(--faint);margin-top:2px}
+
+/* 历史弹窗 */
+.brief-history{width:min(640px,92vw);max-height:80vh}
+.brief-history-actions{display:flex;gap:8px}
+.brief-history-body{padding:4px 22px 16px}
+.ntf-group h3{font-size:12px;font-weight:500;color:var(--dim);letter-spacing:1px;margin:14px 0 4px}
+.ntf-group h3 small{color:var(--faint);font-weight:400;margin-left:4px}
+.ntf-hist-row{display:flex;align-items:flex-start;gap:10px;padding:8px 0;border-top:1px solid rgba(255,255,255,.05)}
+.ntf-hist-row.important .ntf-body strong{color:#ffd9a8}
+.ntf-hist-row time{flex-shrink:0;font-size:11px;color:var(--faint);margin-top:2px}
+.brief-foot{margin-top:16px;font-size:11px;line-height:1.7;color:var(--faint)}
+
+@media(max-width:1100px){.brief{grid-template-columns:1fr}.brief-hi h2{font-size:22px}}
