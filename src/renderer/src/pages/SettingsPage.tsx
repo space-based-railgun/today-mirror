@@ -47,6 +47,7 @@ export function SettingsPage() {
   const [petHint, setPetHint] = useState('')
   const [idDraft, setIdDraft] = useState<{ nickname: string; role: string; schedule: string; notes: string } | null>(null)
   const [idGoals, setIdGoals] = useState<string[]>([])
+  const [scriptDraft, setScriptDraft] = useState('')
 
   const loadAudit = async () => setAuditLog(await api.getAudit())
 
@@ -58,6 +59,11 @@ export function SettingsPage() {
     setModelDraft(snap?.config.ai?.model ?? '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snap?.config.ai?.model])
+
+  useEffect(() => {
+    setScriptDraft(snap?.config.energy?.scriptPath ?? '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snap?.config.energy?.scriptPath])
 
   // 身份卡草稿：配置变化时同步（提交后远端与草稿一致，不会打断输入）
   const idSig = [
@@ -241,6 +247,38 @@ export function SettingsPage() {
           <div className="set-row"><span className="lab">授权向导</span>
             <button onClick={() => void api.setGeneral({ wizardDone: false }).then(() => refresh())}>重新运行向导</button>
             <span className="hint">重走 7 类逐项授权（不会清数据）</span>
+          </div>
+        </div>
+
+        {/* 能耗采集（轻能管家内核） */}
+        <div className="glass hud set-card">
+          <h3>能耗采集（轻能管家内核）</h3>
+          <div className="set-row"><span className="lab">启用能耗采样</span>
+            <div className={`toggle ${cfg.energy?.enabled ? 'on' : ''}`} onClick={() => void api.setGeneral({ energy: { enabled: !cfg.energy?.enabled } }).then(() => refresh())} />
+            <span className="hint">
+              每 {cfg.energy?.intervalSec ?? 5} 秒读取 CPU、功率、电池和进程组资源占用。
+              写本机数据库，不进时间轴，不上传
+            </span>
+          </div>
+          <div className="set-row"><span className="lab">内核路径</span>
+            <input
+              placeholder="留空使用内置 Win32 内核"
+              value={scriptDraft}
+              style={{ width: 300 }}
+              onChange={(e) => setScriptDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+              onBlur={() => {
+                if (scriptDraft.trim() !== (cfg.energy?.scriptPath ?? '')) {
+                  void api.setGeneral({ energy: { scriptPath: scriptDraft.trim() } }).then(() => refresh())
+                }
+              }}
+            />
+            <span className="hint">无需另开轻能管家。仅兼容旧版时才需指定 core.py 和含 psutil 的 Python。</span>
+          </div>
+          <div className="set-row"><span className="lab">功率口径</span>
+            <span className="hint">
+              优先测量电池放电功率。缺少整机读数时，按 CPU 封装读数加固定开销估算，或根据 CPU 负载粗估。
+            </span>
           </div>
         </div>
 

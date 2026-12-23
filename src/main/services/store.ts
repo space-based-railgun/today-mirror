@@ -1,19 +1,49 @@
 // 存储服务：SQLite（node:sqlite 内置模块，优先）+ 敏感列 AES-GCM 加密
 // schema：events_raw（当天原始，次日清理）/ events_summary / reports / profile / hotspots / reminders
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import { computeHighlights, type HighlightRow } from './highlights'
+import { dayBounds } from './time'
+import { EnergyAccumulator } from './energy'
 import path from 'node:path'
 import { encryptField, decryptField } from './crypto'
 import { sanitizeText } from './sanitize'
-import type { UnifiedEvent, ReportData, ProfileData, HotspotSnapshot, ReminderItem, SourceType } from '../../../shared/types'
+import type { Memo } from '../../../shared/types'
+import type { AgendaDraft, TaskItem } from '../../../shared/types'
+import { at, sameTitle, validate } from '../../../shared/agenda'
+import { dateKey, shiftDate } from '../../../shared/usage'
+import type { UnifiedEvent, ReportData, ProfileData, HotspotSnapshot, ReminderItem, SourceType, PowerSample, EnergyToday } from '../../../shared/types'
 
 let db: DatabaseSync | null = null
 let dbFile = ''
+let eventInsert: StatementSync | undefined
+let highlights: { day: string; result: ReturnType<typeof computeHighlights> } | undefined
+let energy: EnergyAccumulator | undefined
+
+function resetDerivedState(): void {
+  highlights = undefined
+  energy = undefined
+  eventInsert = undefined
+}
 
 export function openStore(userDataDir: string): void {
+  resetDerivedState()
   dbFile = path.join(userDataDir, 'today-mirror.db')
   db = new DatabaseSync(dbFile)
   db.exec('PRAGMA journal_mode=WAL;')
   db.exec(`
+    CREATE TABLE IF NOT EXISTS assistant_records (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      payload_enc TEXT NOT NULL,
+      modified INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS memos (
+      id TEXT PRIMARY KEY,
+      content_enc TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      pinned INTEGER NOT NULL,
+      archived INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS events_raw (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       ts INTEGER NOT NULL,
@@ -121,6 +151,20 @@ export function openStore(userDataDir: string): void {
       a_enc TEXT NOT NULL,
       ts INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS energy_samples (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts INTEGER NOT NULL,
+      day TEXT NOT NULL,
+      source TEXT NOT NULL,
+      cpu_pct REAL,
+      mem_pct REAL,
+      power_w REAL,
+      power_scope TEXT,
+      battery_pct REAL,
+      plugged INTEGER,
+      apps TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_energy_day ON energy_samples(day, ts);
   `)
   // 旧库迁移：已存在的库补列（已存在则忽略）
   try {
@@ -151,6 +195,11 @@ export function openStore(userDataDir: string): void {
     try { db.exec(sql) } catch { /* 列已存在 */ }
   }
   try { db.exec('ALTER TABLE tasks ADD COLUMN detail_enc TEXT') } catch { /* 列已存在 */ }
+  if (!db.prepare('PRAGMA table_info(tasks)').all().some(r=>r.name==='memo_id')) db.exec('ALTER TABLE tasks ADD COLUMN memo_id TEXT')
+  if (!db.prepare('PRAGMA table_info(tasks)').all().some(r=>r.name==='advance')) db.exec('ALTER TABLE tasks ADD COLUMN advance INTEGER NOT NULL DEFAULT 0')
+  if (!db.prepare('PRAGMA table_info(tasks)').all().some(r=>r.name==='snooze_at')) db.exec('ALTER TABLE tasks ADD COLUMN snooze_at INTEGER')
+  if (!db.prepare('PRAGMA table_info(reminders)').all().some(r=>r.name==='task_id')) db.exec('ALTER TABLE reminders ADD COLUMN task_id INTEGER')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_rem_task ON reminders(task_id) WHERE task_id IS NOT NULL')
   try {
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_external
       ON tasks(day, external_id) WHERE external_id IS NOT NULL`)
@@ -158,6 +207,8 @@ export function openStore(userDataDir: string): void {
 }
 
 export function closeStore(): void {
+  flushMemos()
+  resetDerivedState()
   try { db?.close() } catch { /* 忽略 */ }
   db = null
 }
@@ -176,7 +227,7 @@ export function insertRawEvent(e: UnifiedEvent): number {
   if (!db) return -1
   const summary = sanitizeText(e.summary, 300)
   const title = e.windowTitle ? sanitizeText(e.windowTitle, 160) : null
-  const stmt = db.prepare(
+  const stmt = eventInsert ??= db.prepare(
     `INSERT INTO events_raw (ts, day, source, app, title_enc, object, action, summary_enc, sensitive, idle, meta)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
@@ -193,7 +244,45 @@ export function insertRawEvent(e: UnifiedEvent): number {
     e.idle ? 1 : 0,
     e.meta ? JSON.stringify(e.meta) : null
   )
+  highlights = undefined
   return Number(res.lastInsertRowid)
+}
+
+/** 传感器已按秒合并；一批只提交一次，失败则回滚整批。 */
+export function insertRawEvents(events: UnifiedEvent[]): void {
+  if (!db || !events.length) return
+  if (events.length === 1) {
+    insertRawEvent(events[0])
+    return
+  }
+  db.exec('BEGIN')
+  try {
+    for (const event of events) insertRawEvent(event)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+}
+
+/** 驾驶舱只缓存汇总；标题、剪贴板和屏幕摘要无需解密。 */
+export function getDayHighlights(day: string) {
+  if (!db) return computeHighlights([])
+  if (highlights?.day === day) return highlights.result
+  const [from, to] = dayBounds(day)
+  const rows = db.prepare(`
+    SELECT ts, source, app, action, idle, sensitive, object,
+      CASE WHEN source = 'browser' AND action = 'visit' THEN summary_enc END AS summary
+    FROM events_raw WHERE day = ? AND ts >= ? AND ts < ? ORDER BY ts ASC
+  `).all(day, from, to)
+  const input: HighlightRow[] = rows.map((r) => ({
+    ts: Number(r.ts), source: r.source as SourceType, app: String(r.app), action: String(r.action),
+    idle: r.idle === 1, sensitive: r.sensitive === 1, object: String(r.object ?? ''),
+    summary: r.summary ? decryptField(String(r.summary)) : ''
+  }))
+  const result = computeHighlights(input)
+  highlights = { day, result }
+  return result
 }
 
 export interface RawRow extends UnifiedEvent {
@@ -230,11 +319,13 @@ function rowToEvent(r: {
 }
 
 /** 今日时间线（给 UI，降序） */
-export function getRawEvents(day: string, limit = 300): RawRow[] {
+export function getRawEvents(day: string, limit = 300, hour?: number): RawRow[] {
   if (!db) return []
-  const rows = db
-    .prepare('SELECT * FROM events_raw WHERE day = ? ORDER BY ts DESC LIMIT ?')
-    .all(day, limit) as unknown as Array<Parameters<typeof rowToEvent>[0]>
+  const start = new Date(day+'T00:00:00')
+  const from = start.setHours(hour ?? 0)
+  const to = start.setHours(hour===undefined?24:hour+1)
+  const rows = db.prepare('SELECT * FROM events_raw WHERE day = ? AND ts >= ? AND ts < ? ORDER BY ts DESC, id DESC LIMIT ?')
+    .all(day, from, to, limit) as unknown as Array<Parameters<typeof rowToEvent>[0]>
   return rows.map(rowToEvent)
 }
 
@@ -250,6 +341,29 @@ export function countRawEvents(day: string): number {
   if (!db) return 0
   const r = db.prepare('SELECT COUNT(*) AS c FROM events_raw WHERE day = ?').get(day) as { c: number | bigint }
   return Number(r.c)
+}
+
+/** 报告只读取前台采样，不读取窗口标题、正文或任务内容。 */
+export function getUsageSamples(day: string, until: number): { ts: number; app: string; idle: number | null }[] {
+  if (!db) return []
+  const raw = db.prepare("SELECT 1 FROM events_raw WHERE day=? AND source='app' AND action='focus' LIMIT 1").get(day)
+  const query = raw ? 'SELECT ts, app, idle FROM events_raw' :
+    "SELECT ts, app, CASE WHEN json_valid(meta) THEN json_extract(meta, '$.focusIdle') END AS idle FROM events_summary"
+  return db.prepare(query + " WHERE day = ? AND source = 'app' AND action = 'focus' AND ts < ? ORDER BY ts, id")
+    .all(day, until) as unknown as { ts: number; app: string; idle: number | null }[]
+}
+
+export function usageTasks(start: string, until: string): { done: number; total: number } {
+  if (!db) return { done: 0, total: 0 }
+  const r = db.prepare(`SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status='done') AS done
+    FROM tasks WHERE day BETWEEN ? AND ? AND status != 'dismissed'`).get(start, until)!
+  return { done: Number(r.done), total: Number(r.total) }
+}
+
+export function pendingRawDays(before: string): string[] {
+  if (!db) return []
+  return db.prepare('SELECT DISTINCT day FROM events_raw WHERE day < ? ORDER BY day')
+    .all(before).map(r => String(r.day))
 }
 
 /** 把当天 raw 转存为摘要（幂等：按 ts+source+app 去重） */
@@ -282,8 +396,9 @@ export function summarizeDay(day: string): number {
       e.action,
       encryptField(e.summary),
       e.sensitive ? 1 : 0,
-      e.meta ? JSON.stringify(e.meta) : null
+      e.source === 'app' ? JSON.stringify({ ...e.meta, focusIdle: e.idle ? 1 : 0 }) : e.meta ? JSON.stringify(e.meta) : null
     )
+    existing.add(key)
     added++
   }
   return added
@@ -330,20 +445,25 @@ export function getSummaryRows(day: string): SummaryRow[] {
 
 /** 清理：删除 day 之前的 raw 与 summary 之外的一切原始缓冲（summary 按策略保留 30 天） */
 export function runDailyCleanup(todayDay: string, keepSummaryDays = 30): { rawDeleted: number; summaryDeleted: number } {
+  resetDerivedState()
   if (!db) return { rawDeleted: 0, summaryDeleted: 0 }
   const r1 = db.prepare('DELETE FROM events_raw WHERE day < ?').run(todayDay)
   const cutoff = new Date()
   cutoff.setDate(cutoff.getDate() - keepSummaryDays)
   const cutoffDay = localDay(cutoff.getTime())
   const r2 = db.prepare('DELETE FROM events_summary WHERE day < ?').run(cutoffDay)
+  // 能耗是高频采样（5 秒一帧），与原始事件同口径：只留当天
+  db.prepare('DELETE FROM energy_samples WHERE day < ?').run(todayDay)
   return { rawDeleted: Number(r1.changes), summaryDeleted: Number(r2.changes) }
 }
 
 export function deleteDayData(day: string): void {
+  resetDerivedState()
   if (!db) return
   db.prepare('DELETE FROM events_raw WHERE day = ?').run(day)
   db.prepare('DELETE FROM events_summary WHERE day = ?').run(day)
   db.prepare('DELETE FROM hotspots WHERE day = ?').run(day)
+  db.prepare('DELETE FROM energy_samples WHERE day = ?').run(day)
   // 当天的提醒一并删除
   const [fromTs] = dayBoundsLocal(day)
   db.prepare('DELETE FROM reminders WHERE ts >= ?').run(fromTs)
@@ -356,6 +476,7 @@ function dayBoundsLocal(day: string): [number, number] {
 }
 
 export function clearAllSummaries(): void {
+  resetDerivedState()
   if (!db) return
   db.exec('DELETE FROM events_summary;')
   db.exec('DELETE FROM events_raw;')
@@ -370,6 +491,42 @@ export function saveReport(r: ReportData): void {
     `INSERT INTO reports (day, created_at, md_enc, json_enc) VALUES (?, ?, ?, ?)
      ON CONFLICT(day) DO UPDATE SET created_at = excluded.created_at, md_enc = excluded.md_enc, json_enc = excluded.json_enc`
   ).run(r.day, r.createdAt, encryptField(r.md), encryptField(JSON.stringify({ ...r, md: undefined })))
+}
+
+export function listReportDays(): string[] {
+  return db?.prepare('SELECT day FROM reports ORDER BY day DESC').all().map(r => String(r.day)) ?? []
+}
+
+type RecordKind='fact'|'routine'|'agent'
+export function records<T>(kind:RecordKind):T[]{
+  if(!db)throw Error('存储未就绪')
+  const rows=db.prepare('SELECT payload_enc FROM assistant_records WHERE kind=? ORDER BY modified DESC').all(kind)
+  return rows.map(r=>JSON.parse(decryptField(String(r.payload_enc))) as T)
+}
+export function putRecord(kind:RecordKind,item:{id:string}){
+  if(!db)throw Error('存储未就绪')
+  const result=db.prepare(`INSERT INTO assistant_records(id,kind,payload_enc,modified) VALUES (?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET payload_enc=excluded.payload_enc,modified=excluded.modified WHERE kind=excluded.kind`)
+    .run(item.id,kind,encryptField(JSON.stringify(item)),Date.now())
+  if(!result.changes)throw Error('无法更新记录')
+}
+export function removeRecord(kind:RecordKind,id:string){
+  if(!db)throw Error('存储未就绪')
+  return db.prepare('DELETE FROM assistant_records WHERE kind=? AND id=?').run(kind,id).changes===1
+}
+export function recentTaskNotes(){
+  if(!db)return []
+  const rows=db.prepare("SELECT * FROM tasks WHERE status!='dismissed' ORDER BY day DESC,id DESC LIMIT 800").all()
+  return (rows as unknown as Parameters<typeof taskRow>[0][]).map(taskRow)
+}
+
+export function reportHead(day: string): Omit<ReportData, 'md'> | null {
+  const row = db?.prepare('SELECT json_enc FROM reports WHERE day = ?').get(day)
+  if (!row) return null
+  try {
+    const doc = JSON.parse(decryptField(String(row.json_enc)))
+    return doc?.day === day && Array.isArray(doc.sections) ? doc : null
+  } catch { return null }
 }
 
 export function getReport(day: string): ReportData | null {
@@ -442,21 +599,22 @@ export function getHotspots(day: string, kind: string): HotspotSnapshot | null {
 export function insertReminder(r: ReminderItem): void {
   if (!db) return
   db.prepare(
-    'INSERT OR IGNORE INTO reminders (id, ts, kind, title, body, solutions) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(r.id, r.ts, r.kind, r.title, r.body, r.solutions ? JSON.stringify(r.solutions) : null)
+    'INSERT OR IGNORE INTO reminders (id, ts, kind, title, body, solutions, task_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(r.id, r.ts, r.kind, r.title, r.taskId||r.title==='晨间简报' ? encryptField(r.body) : r.body, r.solutions ? JSON.stringify(r.solutions) : null, r.taskId ?? null)
 }
 
 export function listReminders(limit = 30): ReminderItem[] {
   if (!db) return []
   const rows = db
     .prepare('SELECT * FROM reminders WHERE dismissed = 0 ORDER BY ts DESC LIMIT ?')
-    .all(limit) as unknown as Array<{ id: string; ts: number | bigint; kind: string; title: string; body: string; solutions: string | null }>
+    .all(limit) as unknown as Array<{ id: string; ts: number | bigint; kind: string; title: string; body: string; solutions: string | null; task_id:number|null }>
   return rows.map((r) => ({
     id: r.id,
     ts: Number(r.ts),
     kind: r.kind as ReminderItem['kind'],
     title: r.title,
-    body: r.body,
+    taskId:r.task_id ?? undefined,
+    body: r.task_id||r.title==='晨间简报' ? decryptField(r.body) : r.body,
     solutions: r.solutions ? (JSON.parse(r.solutions) as string[]) : undefined
   }))
 }
@@ -473,6 +631,100 @@ export function hasReminderToday(kind: string, title: string, dayStartTs: number
     .prepare('SELECT 1 FROM reminders WHERE kind = ? AND title = ? AND ts >= ? LIMIT 1')
     .get(kind, title, dayStartTs)
   return !!r
+}
+
+// 只取所选来源的摘要，不读取原始 URL、窗口标题或其他元数据。
+export function memoSources(day: string, source: 'browser'|'clipboard') {
+  if (!db) throw Error('存储未就绪')
+  return db.prepare(`SELECT ts, app, object, summary_enc FROM events_raw
+    WHERE day=? AND source=? AND action=? AND sensitive=0 AND idle=0
+    ORDER BY ts DESC, id DESC LIMIT 100`).all(day, source, source==='browser'?'visit':'copy')
+    .map(r=>({ts:Number(r.ts),app:String(r.app),domain:String(r.object??''),text:decryptField(String(r.summary_enc))}))
+}
+
+export function candidateRows(day:string,source:SourceType,after:number){
+  if(!db)return []
+  return db.prepare(`SELECT id,ts,app,object,action,summary_enc FROM events_raw
+    WHERE day=? AND source=? AND id>? AND sensitive=0 AND idle=0
+    ORDER BY id ASC LIMIT 500`).all(day,source,after)
+    .map(r=>({source,id:Number(r.id),ts:Number(r.ts),app:String(r.app),object:String(r.object??''),
+        action:String(r.action),text:decryptField(String(r.summary_enc))}))
+}
+
+// 备忘录独立于采集日志。只合并同一条笔记的连续修改，退出或迁移前落盘。
+type MemoWrite = {
+  value: Memo
+  timer: ReturnType<typeof setTimeout>
+  done: Promise<void>
+  resolve: () => void
+  reject: (error: unknown) => void
+}
+const edits = new Map<string, MemoWrite>()
+
+function commitMemo(id: string): void {
+  const work = edits.get(id)
+  if (!work) return
+  clearTimeout(work.timer)
+  edits.delete(id)
+  try {
+    if (!db) throw Error('存储未就绪')
+    const { title, body, pinned, archived, updatedAt } = work.value
+    const content = encryptField(JSON.stringify({ title, body, capture:work.value.capture }))
+    db.prepare(`INSERT INTO memos (id, content_enc, updated_at, pinned, archived)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET
+      content_enc=excluded.content_enc, updated_at=excluded.updated_at,
+      pinned=excluded.pinned, archived=excluded.archived`)
+      .run(id, content, updatedAt, Number(pinned), Number(archived))
+    work.resolve()
+  } catch (e) {
+    work.reject(e)
+  }
+}
+
+function flushMemos(): void {
+  for (const id of edits.keys()) commitMemo(id)
+}
+
+export function saveMemo(value: Memo, immediate = false): Promise<void> {
+  if (!db || typeof value?.id !== 'string' || !/^[a-f0-9-]{36}$/i.test(value.id) ||
+    typeof value.title !== 'string' || value.title.length > 160 ||
+    typeof value.body !== 'string' || value.body.length > 100000 ||
+    typeof value.pinned !== 'boolean' || typeof value.archived !== 'boolean') {
+    throw Error('备忘录内容无效')
+  }
+  const id = value.id
+  const next = { ...value, updatedAt: Date.now() }
+  let pending = edits.get(id)
+  if (pending) {
+    pending.value = next
+  } else {
+    let resolve!: () => void, reject!: (reason: unknown) => void
+    const done = new Promise<void>((ok, fail) => { resolve = ok; reject = fail })
+    pending = { value: next, timer: setTimeout(() => commitMemo(id), 400), done, resolve, reject }
+    edits.set(id, pending)
+  }
+  if (immediate) commitMemo(id)
+  return pending.done
+}
+
+export function listMemos(): Memo[] {
+  if (!db) throw Error('存储未就绪')
+  flushMemos()
+  const rows = db.prepare('SELECT * FROM memos ORDER BY pinned DESC, updated_at DESC').all()
+  const linked = new Set(db.prepare('SELECT DISTINCT memo_id FROM tasks WHERE memo_id IS NOT NULL').all().map(r=>r.memo_id))
+  return rows.map(r => {
+    const { title, body, capture } = JSON.parse(decryptField(String(r.content_enc)))
+    if (capture?.candidate && linked.has(r.id)) capture.candidate = false
+    if (typeof title !== 'string' || typeof body !== 'string') throw Error('备忘录读取失败')
+    return { id: String(r.id), title, body, updatedAt: Number(r.updated_at),
+      pinned: !!r.pinned, archived: !!r.archived, capture }
+  })
+}
+
+export function deleteMemo(id: string): boolean {
+  if (!db || typeof id !== 'string') return false
+  commitMemo(id)
+  return db.prepare('DELETE FROM memos WHERE id = ? AND archived = 1').run(id).changes === 1
 }
 
 // ---------- 任务 ----------
@@ -651,12 +903,14 @@ export function outboxCount(): number {
 
 export function setTaskStatus(id: number, status: 'open' | 'done' | 'dismissed'): void {
   if (!db) return
+  if(status!=='open')db.prepare('UPDATE reminders SET dismissed=1 WHERE task_id=?').run(id)
   db.prepare('UPDATE tasks SET status = ?, done_at = ? WHERE id = ?').run(status, status === 'done' ? Date.now() : null, id)
 }
 
 export function setTaskRemind(id: number, hm: string | null): void {
   if (!db) return
-  db.prepare('UPDATE tasks SET remind_at = ?, notified_day = NULL WHERE id = ?').run(hm, id)
+  db.prepare('UPDATE reminders SET dismissed=1 WHERE task_id=?').run(id)
+  db.prepare('UPDATE tasks SET remind_at = ?, notified_day = NULL, advance=CASE WHEN ? IS NULL THEN 0 ELSE advance END, snooze_at=NULL WHERE id = ?').run(hm,hm,id)
 }
 
 export function markTaskNotified(id: number, day: string): void {
@@ -664,7 +918,62 @@ export function markTaskNotified(id: number, day: string): void {
   db.prepare('UPDATE tasks SET notified_day = ? WHERE id = ?').run(day, id)
 }
 
+export function pendingAlerts(now=new Date()){
+  if(!db)return []
+  const today=dateKey(now)
+  const rows=db.prepare(`SELECT * FROM tasks WHERE status='open' AND remind_at IS NOT NULL
+    AND (notified_day IS NULL OR notified_day!=day)
+    AND (day BETWEEN ? AND ? OR snooze_at IS NOT NULL)
+    ORDER BY day,remind_at,id`).all(shiftDate(today,-1),shiftDate(today,1)) as unknown as Parameters<typeof taskRow>[0][]
+  return rows.filter(r=>{
+    const delta=now.getTime()-(r.snooze_at??(at(r.day,r.remind_at!)-Number(r.advance??0)*60000))
+    return delta>=0 && delta<86400000
+  }).map(taskRow)
+}
+
+export function snoozeTask(id:number){
+  if(!db)return false
+  const changed=db.prepare("UPDATE tasks SET snooze_at=?,notified_day=NULL WHERE id=? AND status='open' AND notified_day=day").run(Date.now()+900000,id)
+  if(changed.changes)db.prepare('UPDATE reminders SET dismissed=1 WHERE task_id=?').run(id)
+  return changed.changes===1
+}
+
+export function agendaTasks():TaskItem[]{
+  if(!db)return []
+  const rows=db.prepare(`SELECT * FROM tasks WHERE status='open' OR (status='done' AND done_at>=?)
+    ORDER BY day ASC,remind_at IS NULL,remind_at,id`).all(Date.now()-7*86400000)
+  return (rows as unknown as Parameters<typeof taskRow>[0][]).map(taskRow)
+}
+
+export function scheduleTasks(drafts:AgendaDraft[]){
+  if(!db||!Array.isArray(drafts)||!drafts.length||drafts.length>12)throw Error('安排数量无效')
+  const ids:number[]=[]
+  db.exec('BEGIN IMMEDIATE')
+  try{
+    for(const d of drafts){
+      const issue=validate(d)
+      if(issue)throw Error(issue)
+      if(d.memoId && (typeof d.memoId!=='string'||!db.prepare('SELECT 1 FROM memos WHERE id=?').get(d.memoId)))throw Error('关联的备忘录已删除')
+      const title=sanitizeText(d.title.trim(),120).text
+      const existing=d.id===undefined?null:getTaskById(d.id)
+      if(d.id!==undefined && (!existing||existing.status!=='open'||existing.source==='zhiyuan'||ids.includes(d.id)))throw Error('任务已变化，请刷新')
+      if(listTasks(d.day).some(t=>t.id!==d.id&&sameTitle(t.title)===sameTitle(title)&& (t.remindAt??'')===d.hm))throw Error('同一时刻已有同名安排，请检查')
+      const id=existing?.id??addTask(d.day,title,'manual',d.hm||undefined)
+      db.prepare(`UPDATE tasks SET day=?, title_enc=?, remind_at=?, advance=?, est_minutes=?, memo_id=?,
+        source='manual', notified_day=NULL,snooze_at=NULL WHERE id=?`)
+        .run(d.day,encryptField(title),d.hm||null,d.lead,d.minutes,d.memoId??null,id)
+      db.prepare('UPDATE reminders SET dismissed=1 WHERE task_id=?').run(id)
+      ids.push(id)
+    }
+    db.exec('COMMIT')
+    return ids
+  }catch(e){db.exec('ROLLBACK');throw e}
+}
+
 function taskRow(r: {
+  advance?:number
+  snooze_at?:number|null
+  memo_id?: string | null
   id: number | bigint
   day: string
   title_enc: string
@@ -687,6 +996,9 @@ function taskRow(r: {
     id: Number(r.id),
     day: r.day,
     title: decryptField(r.title_enc),
+    memoId:r.memo_id ?? undefined,
+    advance:Number(r.advance??0),
+    snoozeAt:r.snooze_at??undefined,
     status: r.status as 'open' | 'done' | 'dismissed',
     source: r.source as 'auto' | 'manual' | 'zhiyuan',
     createdAt: Number(r.created_at),
@@ -787,4 +1099,106 @@ export function getChats(day: string, limit = 20): Array<{ role: 'user' | 'assis
 
 export function getDbPath(): string {
   return dbFile
+}
+
+// ---------- 能耗采样（轻能管家 core.py 送入） ----------
+
+export interface EnergyRow {
+  ts: number
+  source: string
+  cpuPct: number | null
+  memPct: number | null
+  powerW: number | null
+  powerScope: string
+  batteryPct: number | null
+  plugged: number | null
+  apps: Array<{ name: string; powerW: number }>
+}
+
+/** 写入一帧；失败静默（采样器不能因为落库问题崩掉） */
+export function insertEnergySample(s: PowerSample): void {
+  if (!db) return
+  try {
+    // 只留 Top 8，避免每行几十 KB
+    const apps = [...s.apps]
+      .sort((a, b) => b.powerW - a.powerW)
+      .slice(0, 8)
+      .map((a) => ({ name: a.name, powerW: Math.round(a.powerW * 100) / 100 }))
+    const day = localDay(s.ts)
+    db.prepare(
+      `INSERT INTO energy_samples (ts, day, source, cpu_pct, mem_pct, power_w, power_scope, battery_pct, plugged, apps)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      s.ts,
+      day,
+      s.source,
+      s.cpuPct,
+      s.memPct ?? null,
+      s.powerW,
+      s.powerScope,
+      s.batteryPct ?? null,
+      s.plugged === null || s.plugged === undefined ? null : (s.plugged ? 1 : 0),
+      JSON.stringify(apps)
+    )
+    if (energy?.day === day) {
+      if (s.ts < energy.lastTs) energy = undefined
+      else energy.add(s.ts, s.powerW, apps)
+    }
+  } catch { /* 落库失败不影响采样 */ }
+}
+
+/** 当天全部能耗行（时间正序；按需限制条数用于曲线） */
+export function getEnergyRows(day: string, limit = 20000): EnergyRow[] {
+  if (!db) return []
+  const rows = db
+    .prepare(
+      `SELECT ts, source, cpu_pct, mem_pct, power_w, power_scope, battery_pct, plugged, apps
+       FROM energy_samples WHERE day = ? ORDER BY ts ASC LIMIT ?`
+    )
+    .all(day, limit) as unknown as Array<Record<string, unknown>>
+  return rows.map((r) => {
+    let apps: Array<{ name: string; powerW: number }> = []
+    try {
+      apps = r.apps ? (JSON.parse(String(r.apps)) as Array<{ name: string; powerW: number }>) : []
+    } catch { /* 坏行忽略 */ }
+    return {
+      ts: Number(r.ts),
+      source: String(r.source),
+      cpuPct: r.cpu_pct === null ? null : Number(r.cpu_pct),
+      memPct: r.mem_pct === null ? null : Number(r.mem_pct),
+      powerW: r.power_w === null ? null : Number(r.power_w),
+      powerScope: String(r.power_scope ?? 'none'),
+      batteryPct: r.battery_pct === null ? null : Number(r.battery_pct),
+      plugged: r.plugged === null ? null : Number(r.plugged),
+      apps
+    }
+  })
+}
+
+/** 今日能耗聚合：Wh 积分 + 峰值 + 应用排行 + 近 2 小时曲线 */
+export function aggregateEnergy(
+  day: string,
+  capacityWh: number | null,
+  windowMs = 2 * 3600_000
+): Omit<EnergyToday, 'latest' | 'running' | 'message'> {
+  if (!energy || energy.day !== day) {
+    const acc = new EnergyAccumulator(day)
+    if (db) {
+      // 不使用曲线查询的条数上限：2 秒间隔下每天可达 43200 帧。
+      const query = db.prepare(
+        'SELECT ts, power_w, apps FROM energy_samples WHERE day = ? ORDER BY ts, id'
+      )
+      for (const row of query.iterate(day)) {
+        let apps: EnergyRow['apps'] = []
+        try {
+          const parsed = JSON.parse(String(row.apps))
+          if (Array.isArray(parsed)) apps = parsed
+        } catch { /* 坏行仍可统计整机功率 */ }
+        acc.add(Number(row.ts), row.power_w === null ? null : Number(row.power_w), apps)
+      }
+      energy = acc
+    }
+    return acc.snapshot(capacityWh, windowMs)
+  }
+  return energy.snapshot(capacityWh, windowMs)
 }

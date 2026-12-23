@@ -6,15 +6,20 @@ import { buildRadarAxes, buildHeatmap, weekTrend } from '../stats'
 import { RadarChart, RadarLegend, DonutChart, WeekBars, Heatmap } from './charts'
 import { Timeline } from './Timeline'
 
-type Tab = 'timeline' | 'tasks' | 'plan' | 'stats' | 'chat'
+import { TaskList, Progress, byPriority } from './TaskList'
 
-function hhmm(ts: number): string {
-  const d = new Date(ts)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
+export type Tab = 'timeline' | 'tasks' | 'plan' | 'stats' | 'chat'
 
-export function TasksPlanCard({ events, highlights, profile }: { events: UnifiedEvent[]; highlights: HighlightSet | null; profile: ProfileData | null }) {
-  const [tab, setTab] = useState<Tab>('timeline')
+export function TasksPlanCard({events,highlights,profile,tab,setTab,hour,clearHour}:{
+  events:UnifiedEvent[];highlights:HighlightSet|null;profile:ProfileData|null;tab:Tab
+  setTab:(tab:Tab)=>void;hour?:number;clearHour:()=>void
+}){
+  const [pin,setPinned]=useState(()=>Number(sessionStorage.getItem('nextTask'))||0)
+  const setPin=(id:number)=>{setPinned(id);sessionStorage.setItem('nextTask',String(id))}
+  const entry=useRef<HTMLInputElement>(null)
+  const revision=useRef(0)
+  const [writing,setWriting]=useState(false)
+  const [taskVersion,updateTasks]=useState(0)
   const [tasks, setTasks] = useState<TaskItem[]>([])
   const [plan, setPlan] = useState<PlanData | null>(null)
   const [draft, setDraft] = useState('')
@@ -87,30 +92,51 @@ export function TasksPlanCard({ events, highlights, profile }: { events: Unified
   }
 
   const reloadTasks = useCallback(async () => {
-    setTasks(await api.tasksList())
-    void api.tasksTop3().then(setTop3)
-  }, [])
+    const token=++revision.current
+    const list=await api.tasksList()
+    if(token!==revision.current)return
+    setTasks(list)
+    if(tab==='tasks' && list.filter(t=>t.status==='open').length>3)
+      void api.tasksTop3().then(top=>{if(token===revision.current)setTop3(top)}).catch(()=>{})
+    else if(list.length<=3)setTop3([])
+  },[tab])
   const reloadPlan = useCallback(async () => {
     setPlan(await api.planGet())
   }, [])
 
-  useEffect(() => {
-    if (tab === 'tasks') {
-      void reloadTasks()
-      void api.tasksTop3().then(setTop3)
+  useEffect(()=>{
+    const pull=()=>{if(!document.hidden)void reloadTasks().catch(()=>setHint('任务读取失败，请稍后重试'))}
+    pull()
+    window.addEventListener('agenda-change',pull)
+    const id=setInterval(pull,60000)
+    document.addEventListener('visibilitychange',pull)
+    if(tab==='plan')void reloadPlan()
+    return ()=>{window.removeEventListener('agenda-change',pull);revision.current++;clearInterval(id);document.removeEventListener('visibilitychange',pull)}
+  },[tab,reloadTasks,reloadPlan])
+
+  const open=byPriority(tasks,pin,top3)
+  const startTask=(text?:string)=>{
+    if(text!==undefined && draft && draft!==text){
+      setHint('保留了未提交的草稿。请先保存或清空，再选其他片段。')
+    }else{
+      if(text!==undefined)setDraft(text)
+      setHint(text===undefined?'':text?'草稿可编辑，点击添加后保存。':'为保护隐私，请自行填写任务名称。')
     }
-    if (tab === 'plan') void reloadPlan()
-  }, [tab, reloadTasks, reloadPlan])
+    setTab('tasks')
+    requestAnimationFrame(()=>entry.current?.focus())
+  }
 
   const addTask = async () => {
     const t = draft.trim()
-    if (!t) return
+    if (!t || busy) return
     setBusy(true)
     try {
       await api.tasksAdd(t)
       setDraft('')
-      await reloadTasks()
-    } finally {
+      setHint('任务已添加')
+      updateTasks(v=>v+1)
+      window.dispatchEvent(new Event('agenda-change'))
+    } catch {setHint('任务添加失败，请重试')} finally {
       setBusy(false)
     }
   }
@@ -120,16 +146,22 @@ export function TasksPlanCard({ events, highlights, profile }: { events: Unified
     try {
       const r = await api.tasksExtract()
       setHint(r.added > 0 ? `从今日活动提炼了 ${r.added} 条任务` : '没有提炼出新的任务（可能已存在）')
-      await reloadTasks()
+      window.dispatchEvent(new Event('agenda-change'))
     } finally {
       setBusy(false)
     }
   }
 
-  const setStatus = async (id: number, status: 'open' | 'done' | 'dismissed') => {
-    await api.tasksSetStatus(id, status)
-    await reloadTasks()
-    if (tab === 'plan') await reloadPlan()
+  const setStatus = async (id:number,status:TaskItem['status']) => {
+    if(writing)return
+    setWriting(true)
+    try {
+      await api.tasksSetStatus(id,status)
+      if(id===pin && status!=='open')setPin(0)
+      window.dispatchEvent(new Event('agenda-change'))
+      if (tab==='plan') await reloadPlan()
+    } catch { setHint('任务未能更新，请重试') }
+    finally {setWriting(false)}
   }
 
   const regenPlan = async () => {
@@ -148,105 +180,28 @@ export function TasksPlanCard({ events, highlights, profile }: { events: Unified
         <span className="bar" />
         <div className="tabbar">
           <button className={tab === 'timeline' ? 'active' : ''} onClick={() => setTab('timeline')}>时间轴</button>
-          <button className={tab === 'tasks' ? 'active' : ''} onClick={() => setTab('tasks')}>任务 {tasks.filter((t) => t.status === 'open').length > 0 ? `· ${tasks.filter((t) => t.status === 'open').length}` : ''}</button>
+          <button className={tab === 'tasks' ? 'active' : ''} onClick={() => setTab('tasks')}>任务 {open.length?'· '+open.length:''}</button>
           <button className={tab === 'plan' ? 'active' : ''} onClick={() => setTab('plan')}>计划</button>
           <button className={tab === 'stats' ? 'active' : ''} onClick={() => setTab('stats')}>统计</button>
           <button className={tab === 'chat' ? 'active' : ''} onClick={() => setTab('chat')}>问答</button>
         </div>
-        <span style={{ marginLeft: 'auto', letterSpacing: 0, color: 'var(--faint)', fontSize: 11 }}>
-          {tab === 'timeline' ? `${events.length} 条 · 6s 刷新` : ''}
-        </span>
+        <button className="jump quick-add" onClick={()=>startTask()}>＋ 新任务</button>
       </div>
-
-      <div style={{ flex: 1, overflow: 'hidden auto' }}>
-        {tab === 'timeline' && <Timeline events={events} />}
-
-        {tab === 'tasks' && (
-          <div>
-            <div className="search-input-row">
-              <input
-                style={{ flex: 1 }}
-                placeholder="添加任务，回车确认"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') void addTask() }}
-              />
-              <button className="primary" disabled={busy || !draft.trim()} onClick={() => void addTask()}>添加</button>
-              <button disabled={busy} title="结合屏幕 OCR 内容与活动统计，由本地模型提炼任务" onClick={() => void extract()}>从今日活动提炼</button>
-              <span className="hint" style={{ alignSelf: 'center' }}>
-                已完成 {tasks.filter((t) => t.status === 'done').length}/{tasks.length} · 点行任意处即可勾选完成
-              </span>
-            </div>
-            {hint && <div className="empty-hint" style={{ padding: '6px 0' }}>{hint}</div>}
-            {tasks.length === 0 ? (
-              <div className="empty-hint">还没有任务：手动添加，或点「从今日活动提炼」让今日镜帮你整理。</div>
-            ) : (
-              <>
-                {top3.length > 0 && (
-                  <div className="top3-block">
-                    <div className="top3-title">⭐ 今日三件事（AI 推荐 · 其余先不管）</div>
-                    {top3.map((t, i) => (
-                      <div className={`task-row top3-row ${t.status === 'done' ? 'done-row' : ''}`} key={'t3-' + t.id} title="点击整行：勾选/取消完成" onClick={() => void setStatus(t.id, t.status === 'done' ? 'open' : 'done')}>
-                        <span className="top3-n">{i + 1}</span>
-                        <span className={`task-title ${t.status === 'done' ? 'done' : ''}`}>{t.title}</span>
-                        {t.status !== 'done' && (
-                          <input
-                            type="time"
-                            className="task-remind"
-                            value={t.remindAt ?? ''}
-                            title="到点提醒（当天）"
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => void api.tasksSetRemind(t.id, e.target.value || null)}
-                          />
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              {tasks.map((t) => (
-                <div key={t.id}>
-                <div
-                  className={`task-row ${t.status === 'done' ? 'done-row' : ''}`}
-                  title="点击整行：勾选/取消完成"
-                  onClick={() => void setStatus(t.id, t.status === 'done' ? 'open' : 'done')}
-                >
-                  <input
-                    type="checkbox"
-                    checked={t.status === 'done'}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={() => void setStatus(t.id, t.status === 'done' ? 'open' : 'done')}
-                  />
-                  <span className={`task-title ${t.status === 'done' ? 'done' : ''}`} title={t.title}>{t.title}</span>
-                  <span className={`chip ${t.source === 'auto' ? 'violet' : t.source === 'zhiyuan' ? 'ok' : ''}`} style={{ fontSize: 10, padding: '1px 7px' }}>
-                    {t.source === 'auto' ? '提炼' : t.source === 'zhiyuan' ? '学伴' : '手动'}
-                  </span>
-                  {t.status === 'done' && t.evidenceMinutes != null && (
-                    <span className="hot-meta" title="已回写学伴的有效学习时长">证据 {t.evidenceMinutes} 分钟</span>
-                  )}
-                  {t.status !== 'done' && (
-                    <input
-                      type="time"
-                      className="task-remind"
-                      value={t.remindAt ?? ''}
-                      title="到点提醒（当天）"
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => void api.tasksSetRemind(t.id, e.target.value || null)}
-                    />
-                  )}
-                  {t.status === 'done' && t.doneAt && <span className="hot-meta">{hhmm(t.doneAt)} 完成</span>}
-                  {(t.source === 'auto' || t.source === 'zhiyuan') && t.status !== 'done' && (
-                    <button className="x" title={t.source === 'zhiyuan' ? '忽略这条（今天不再重建）' : '忽略这条'} onClick={(e) => { e.stopPropagation(); void setStatus(t.id, 'dismissed') }}>×</button>
-                  )}
-                </div>
-                {t.detail && t.status !== 'done' && (
-                  <div style={{ fontSize: 11, color: 'var(--faint)', padding: '0 4px 4px 28px', marginTop: -2 }} title={t.detail}>{t.detail}</div>
-                )}
-                </div>
-              ))}
-              </>
-            )}
-          </div>
-        )}
+      <div style={{flex:1,minWidth:0}}>
+        {tab==='tasks' && <div className="priority-band">
+          <Progress tasks={tasks}/>
+          <div><small>今日进度</small><strong>{open.length?'还有 '+open.length+' 项待办':tasks.length?'全部完成，今天辛苦了':'从一件小事开始'}</strong></div>
+        </div>}
+        {hint && <div className="task-feedback" role="status">{hint}</div>}
+        {tab==='timeline' && <Timeline events={events} hour={hour} clearHour={clearHour} makeTask={startTask}/>}
+        {tab==='tasks' && <>
+          <form className="feed-controls" onSubmit={e=>{e.preventDefault();void addTask()}}>
+            <input ref={entry} value={draft} placeholder="写下任务，回车添加" maxLength={120} onChange={e=>setDraft(e.target.value)}/>
+            <button className="primary" disabled={busy||!draft.trim()}>添加</button>
+            <button type="button" disabled={busy} onClick={()=>void extract()}>从活动提炼</button>
+          </form>
+          <TaskList key={taskVersion} open={open} tasks={tasks} top={top3} pin={pin} setPin={setPin} busy={busy||writing} setStatus={setStatus} reload={reloadTasks}/>
+        </>}
 
         {tab === 'plan' && (
           <div>
@@ -254,7 +209,7 @@ export function TasksPlanCard({ events, highlights, profile }: { events: Unified
               <button className="primary" disabled={busy} onClick={() => void regenPlan()}>{busy ? '生成中…' : '重新生成计划'}</button>
               <span className="hint" style={{ alignSelf: 'center' }}>按你的活跃节奏推断分配，非强制日程</span>
             </div>
-            {hint && <div className="empty-hint" style={{ padding: '6px 0' }}>{hint}</div>}
+
             {!plan ? (
               <div className="empty-hint">还没有今天的计划：点「重新生成计划」，按画像节奏给任务分配时段。</div>
             ) : (
@@ -338,7 +293,7 @@ export function TasksPlanCard({ events, highlights, profile }: { events: Unified
                   try {
                     const r = await api.tasksSweep()
                     setTurns((prev) => [...prev, { role: 'assistant', content: r.swept > 0 ? `已帮你归档 ${r.swept} 条 3 天没动静的任务：\n${r.titles.slice(0, 3).map((t) => '· ' + t).join('\n')}` : '任务池很干净，没有需要归档的任务。' }])
-                    await reloadTasks()
+                    window.dispatchEvent(new Event('agenda-change'))
                   } finally {
                     setQaBusy(false)
                   }

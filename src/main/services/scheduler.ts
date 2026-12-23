@@ -8,7 +8,8 @@ import { updateProfileDay } from './profile'
 import { fetchExternalHotspots } from './hotspots'
 import { reminders } from './reminders'
 import { computeHighlights } from './highlights'
-import { getRawEventsRange } from './store'
+import { inactive } from './activity'
+import { getRawEventsRange, pendingRawDays, pendingAlerts, agendaTasks } from './store'
 import { buildPlan } from './plan'
 import { setFocusMode, petSleepNudge } from './petBridge'
 import { pickTop3Tasks, autoStaleSweep, setTaskRemind } from './tasks'
@@ -52,6 +53,11 @@ export async function maybeMorningBriefing(trigger: 'unlock' | 'resume' | 'tick'
   try {
     const y = prevDayStr()
     const lines: string[] = []
+    const open=agendaTasks().filter(t=>t.status==='open')
+    const fixed=open.filter(t=>t.day===day&&t.remindAt&&t.remindAt>=hm())
+    const carry=open.filter(t=>t.day<day&&t.source!=='auto')
+    if(fixed.length)lines.push('接下来的安排　'+fixed.slice(0,3).map(t=>t.remindAt+' '+t.title.slice(0,32)).join(' ｜ '))
+    if(carry.length)lines.push('之前还有 '+carry.length+' 项未完成，可在私人助理里调整。')
     const yReport = getReport(y)
     if (yReport?.oneLiner) {
       // 日报总结是第二人称"你今天…"，简报里转成"昨天你…"
@@ -62,7 +68,7 @@ export async function maybeMorningBriefing(trigger: 'unlock' | 'resume' | 'tick'
       const n = countRawEvents(y)
       if (n > 0) lines.push(`昨日记录 ${n} 条活动`)
     }
-    const plan = getPlan(day)
+    const plan = fixed.length?null:getPlan(day)
     if (plan?.slots?.length) lines.push(`今日计划：${plan.slots[0].start} ${plan.slots[0].title}（共 ${plan.slots.length} 项）`)
     const top3 = await pickTop3Tasks(day)
     if (top3.length) {
@@ -83,7 +89,7 @@ function hm(): string {
   return `${String(n.getHours()).padStart(2, '0')}:${String(n.getMinutes()).padStart(2, '0')}`
 }
 
-function tick(): void {
+function tick(onDayChange: () => void): void {
   const day = todayStr()
   const now = hm()
 
@@ -91,6 +97,7 @@ function tick(): void {
   if (day !== lastDay) {
     lastDay = day
     expireTodayAuths()
+    onDayChange()
     audit('day:rollover', { day })
   }
 
@@ -124,11 +131,13 @@ function tick(): void {
   if (flags.cleanupDay !== day && hmCompare(now, cfg.cleanupTime) >= 0) {
     flags.cleanupDay = day
     try {
-      const yesterday = prevDayStr()
-      const summarized = summarizeDay(yesterday)
-      updateProfileDay(yesterday)
+      let summarized = 0
+      for (const date of pendingRawDays(day)) {
+        summarized += summarizeDay(date)
+        updateProfileDay(date)
+      }
       const { rawDeleted, summaryDeleted } = runDailyCleanup(day)
-      audit('data:cleanup', { day, yesterday, summarized, rawDeleted, summaryDeleted })
+      audit('data:cleanup', { day, summarized, rawDeleted, summaryDeleted })
     } catch (e) {
       audit('data:cleanup-fail', { error: String(e) })
       reminders.push({ kind: 'status', title: '清理任务失败', body: '每日清理执行出错，将在明天重试；原始数据仍在本机。' })
@@ -188,16 +197,18 @@ function tick(): void {
     setTaskRemind(t.id, `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)
   }
 
-  // 任务到点提醒：remind_at 精确命中当前 HH:mm 且今天未提醒过
-  const due = listTasks(day).filter((t) => t.status === 'open' && t.remindAt && t.notifiedDay !== day && t.remindAt === now)
+  // 休眠或退出后，在 24 小时内补发。按任务单独确认送达。
+  const due = pendingAlerts()
   for (const t of due) {
-    markTaskNotified(t.id, day)
-    reminders.push({
+    const starts=new Date(t.day+'T'+t.remindAt+':00').getTime()
+    const remaining=Math.ceil((starts-Date.now())/60000)
+    const sent=reminders.push({
+      taskId:t.id,
       kind: 'task',
-      title: '任务到点',
-      body: `${t.title}（提醒时间 ${t.remindAt}）`,
-      solutions: ['完成后在「任务」页签勾选，完成率会反馈进画像', '时间不合适可在该任务行上调整提醒时间']
+      title: t.snoozeAt?'稍后提醒':remaining>0?remaining+' 分钟后开始':remaining===0?'任务到点':'错过的提醒',
+      body: `${t.title}（${t.day===day?'今天':t.day} ${t.remindAt}）`
     })
+    if(sent)markTaskNotified(t.id,t.day)
   }
 
   // 周日 21:00 周报
@@ -243,21 +254,19 @@ function periodicReminders(day: string): void {
   try {
     const now = Date.now()
     const raw = getRawEventsRange(day, now - 2 * 3600_000, now)
-    // 用户当前是否空闲（最后一个前台事件带 idle 标记）
-    const lastApp = [...raw].reverse().find((r) => r.source === 'app')
-    const idleNow = lastApp?.idle === true
-    const rows = raw.filter((r) => !(r.source === 'app' && r.idle))
-    const h = computeHighlights(rows)
-    // 连续专注：空闲期间不累计
+    const apps = raw.filter(r => r.source === 'app' && r.action === 'focus')
+    const last = apps.at(-1)
+    const idleNow = !last || inactive(last) || now - last.ts > 90_000
+    const h = computeHighlights(raw.filter(r => r.ts >= now - 3600_000))
     let continuous = 0
-    if (!idleNow && rows.length) {
-      const lastAppRows = rows.filter((r) => r.source === 'app')
-      if (lastAppRows.length >= 2) {
-        const last = lastAppRows[lastAppRows.length - 1]
-        const startIdx = lastAppRows.findIndex((r) => r.app === last.app)
-        const startTs = startIdx >= 0 ? lastAppRows[startIdx].ts : last.ts
-        continuous = Math.round((now - startTs) / 60000)
+    if (!idleNow && last) {
+      let start = last.ts
+      for (let i = apps.length - 2; i >= 0; i--) {
+        const row = apps[i]
+        if (inactive(row) || row.app !== last.app || start - row.ts > 90_000) break
+        start = row.ts
       }
+      continuous = Math.floor((now - start) / 60000)
     }
     reminders.checkPeriodic({
       continuousFocusMin: continuous,
@@ -290,11 +299,11 @@ function periodicReminders(day: string): void {
   } catch { /* 忽略 */ }
 }
 
-export function startScheduler(): void {
+export function startScheduler(onDayChange: () => void): void {
   lastDay = todayStr()
   if (timer) clearInterval(timer)
-  timer = setInterval(tick, 20_000)
-  tick()
+  timer = setInterval(tick, 20_000, onDayChange)
+  tick(onDayChange)
 }
 
 export function stopScheduler(): void {
@@ -305,8 +314,11 @@ export function stopScheduler(): void {
 /** 手动触发清理（设置页调试按钮）：摘要今天+昨天 → 画像 → 删除原始 */
 export function cleanupNow(): { rawDeleted: number; summaryDeleted: number } {
   const day = todayStr()
-  const yesterday = prevDayStr()
-  const summarized = summarizeDay(day) + summarizeDay(yesterday)
+  let summarized = summarizeDay(day)
+  for (const date of pendingRawDays(day)) {
+    summarized += summarizeDay(date)
+    updateProfileDay(date)
+  }
   updateProfileDay(day)
   const res = runDailyCleanup(day)
   audit('data:cleanup-manual', { day, summarized, ...res })

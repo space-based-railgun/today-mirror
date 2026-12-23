@@ -23,6 +23,7 @@ import { buildPlan } from './plan'
 import { invalidateTop3 } from './tasks'
 import { reminders } from './reminders'
 import { audit } from './audit'
+import { buildSegments } from './studySegments'
 
 const MAX_TASKS = 10
 const MAX_TITLE = 40
@@ -157,9 +158,7 @@ export function receiveTasks(raw: unknown): BridgeTaskPushResponse {
 }
 
 /** 选出可能支撑该任务的片段：科目一致，且考点提示或置信度达标 */
-async function pickEvidence(task: TaskItem): Promise<{ ids: string[]; minutes: number }> {
-  // 延迟加载，避免 bridge.ts ↔ taskBridge.ts 的静态循环依赖
-  const { buildSegments } = await import('./bridge')
+function pickEvidence(task: TaskItem): { ids: string[]; minutes: number } {
   const subject = task.subject || ''
   const segments = buildSegments(task.day, 1).segments
   const picked = segments.filter((s) => {
@@ -237,7 +236,7 @@ export async function onTaskDone(task: TaskItem): Promise<void> {
     audit('bridge:task-no-callback', { id: task.id })
     return
   }
-  const ev = await pickEvidence(task)
+  const ev = pickEvidence(task)
   const payload: BridgeTaskCompleteRequest = {
     sid: cb.sid,
     externalId: task.externalId,

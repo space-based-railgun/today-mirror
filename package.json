@@ -8,6 +8,9 @@
   "author": "local-prototype",
   "license": "MIT",
   "scripts": {
+    "build:native": "node scripts/build-native.cjs && node scripts/build-energy.cjs",
+    "build:energy": "node scripts/build-energy.cjs",
+    "test:perf": "node scripts/perf-test.mjs",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "app": "electron .",

@@ -77,10 +77,11 @@ export function buildHeatmap(profile: ProfileData | null): { days: HeatmapDay[];
 
 /** 进程名 → 友好显示名 */
 const APP_NAMES: Record<string, string> = {
+  winword: 'Word', excel: 'Excel', powerpnt: 'PowerPoint',
   msedge: 'Edge',
   chrome: 'Chrome',
   explorer: '资源管理器',
-  electron: '今日镜(开发)',
+  electron: 'Electron',
   weixin: '微信',
   wechat: '微信',
   wps: 'WPS',

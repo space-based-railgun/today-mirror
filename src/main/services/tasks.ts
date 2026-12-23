@@ -1,7 +1,7 @@
 // 任务服务：从当日活动提炼任务（AI 优先、规则兜底）+ 手动任务管理
 // 去重原则：同日同题（任意状态）不重复；昨日已完成的不再复活到今日/次日
 import type { HighlightSet, TaskItem } from '../../../shared/types'
-import { addTask, openTaskTitles, listTasks, getRawEventsRange, setTaskRemind as setTaskRemindInStore, setTaskStatus, listOpenTasksBefore } from './store'
+import { addTask, openTaskTitles, listTasks, getRawEventsRange, getDayHighlights, setTaskRemind as setTaskRemindInStore, setTaskStatus, listOpenTasksBefore } from './store'
 import { computeHighlights } from './highlights'
 import { FILE_NOISE_RE } from './noise'
 import { aiExtractTasks, aiPickTop3, type ExtractedTask } from './ai'
@@ -76,8 +76,7 @@ export async function pickTop3Tasks(day: string): Promise<TaskItem[]> {
     top3Cache = { day, items: [] }
     return []
   }
-  const [from, to] = dayBounds(day)
-  const h = computeHighlights(getRawEventsRange(day, from, to))
+  const h = getDayHighlights(day)
   const recent = h.topApps.slice(0, 3).map((a) => `${a.app} ${a.minutes}分钟`).join('、')
   const hotFiles = h.hotFiles.slice(0, 2).map((f) => shortName(f.name)).join('、')
   const pickedLite = await aiPickTop3(day, open.map((t) => ({ id: t.id, title: t.title, source: t.source })), {
@@ -94,7 +93,7 @@ export async function pickTop3Tasks(day: string): Promise<TaskItem[]> {
 /** 自动托管：3 天没动静的未完成任务自动归档（懒人零维护） */
 export function autoStaleSweep(today: string, keepDays = 3): { swept: number; titles: string[] } {
   const cutoff = addDays(today, -keepDays)
-  const stale = listOpenTasksBefore(cutoff)
+  const stale = listOpenTasksBefore(cutoff).filter(t=>t.source==='auto')
   for (const t of stale) setTaskStatus(t.id, 'dismissed')
   if (stale.length > 0) {
     invalidateTop3()

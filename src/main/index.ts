@@ -1,19 +1,25 @@
 // 今日镜 · 主进程入口：窗口 / 托盘隐私灯 / IPC / 服务装配
 import { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage, clipboard, powerMonitor } from 'electron'
 import * as path from 'node:path'
-import { IPC, APP_VERSION, type AppSnapshot, type AuthLevel, type CategoryKey, type UnifiedEvent } from '../../shared/types'
+import { IPC, APP_VERSION, type AppSnapshot, type AuthLevel, type CategoryKey, type UnifiedEvent, type EnergyToday, type PowerSample } from '../../shared/types'
 import { initAudit, tailAudit, audit } from './services/audit'
 import { initCrypto, isCryptoFallback } from './services/crypto'
 import { initConfig, getConfig, isDndNow, privacyState, setMaster, setCategory, setPause, setExclusions, setDnd, setGeneral, todayStr } from './services/config'
-import { openStore, closeStore, insertRawEvent, getRawEvents, getRawEventsRange, countRawEvents, getReport, deleteDayData, clearAllSummaries, listTasks, getPlan, getChats } from './services/store'
+import { openStore, closeStore, insertRawEvents, getRawEvents, getDayHighlights, countRawEvents, getReport, deleteDayData, clearAllSummaries, listTasks, getPlan, getChats, insertEnergySample, aggregateEnergy } from './services/store'
 import { extractTasksForToday, addManualTask, setTaskRemind, pickTop3Tasks, autoStaleSweep, invalidateTop3 } from './services/tasks'
 import { buildPlan } from './services/plan'
 import { runSearch } from './services/search'
-import { setTaskStatus } from './services/store'
+import { setTaskStatus, listMemos, saveMemo, deleteMemo } from './services/store'
+import { scanMemos, startMemoModel, stopMemoModel } from './services/memoAI'
+import { consult } from './services/assistant'
+import { agendaTasks, scheduleTasks, snoozeTask, getTaskById } from './services/store'
+import { workspace } from './services/workspace'
+import { connectCapture,disconnectCapture,blockSession,importChatTasks,invalidateCapture } from './services/capture'
+import { resumeAgent,stopAgent } from './services/memoAgent'
 import { SensorManager } from './services/sensors'
-import { computeHighlights } from './services/highlights'
 import { currentProfile, resetProfileNow } from './services/profile'
-import { generateReport, exportReportMd, exportReportPdf, reportExists } from './services/report'
+import { generateReport, generateWeeklyReport, exportReportMd, exportReportPdf, reportExists } from './services/report'
+import { usageReport } from './services/usage'
 import { fetchExternalHotspots, getExternalSnapshot } from './services/hotspots'
 import { reminders } from './services/reminders'
 import { startScheduler, stopScheduler, cleanupNow, maybeMorningBriefing } from './services/scheduler'
@@ -22,7 +28,6 @@ import { petShowBubble } from './services/petBubble'
 import { iconPng, TRAY_COLORS } from './services/icons'
 import { parseChatExport, chatEventsFromParse } from './services/sensors/chatAdapter'
 import { ollamaStatus, chatAskStream, abortChat } from './services/ai'
-import { dayBounds } from './services/time'
 import { randomUUID } from 'node:crypto'
 import { initDataDir, getCurrentDataDir, migrateDataDir } from './services/dataDir'
 import { getBridgeStatus, stopBridge, syncBridge } from './services/bridge'
@@ -193,6 +198,26 @@ function pushRemindersNow(): void {
   }
 }
 
+// ---------- 能耗 ----------
+
+/** 一帧能耗：落库 + 推送驾驶舱（5 秒一帧，量级很小） */
+function onPowerSample(s: PowerSample): void {
+  insertEnergySample(s)
+  if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) win.webContents.send(IPC.pushEnergy, s)
+}
+
+function buildEnergyToday(): EnergyToday {
+  const day = todayStr()
+  const capacity = manager?.power.capacityWh ?? null
+  const agg = aggregateEnergy(day, capacity)
+  return {
+    ...agg,
+    latest: manager?.power.latest ?? null,
+    running: !!manager?.power.running,
+    message: getConfig().energy?.enabled ? manager?.power.message : '未开启（设置 → 常规设置 → 能耗采集）'
+  }
+}
+
 // ---------- IPC ----------
 
 function registerIpc(): void {
@@ -200,6 +225,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.setMaster, (_e, on: boolean) => {
     setMaster(!!on)
+    invalidateCapture()
     manager?.sync()
     notifyStateChange()
     return buildSnapshot()
@@ -208,6 +234,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.setCategory, (_e, key: CategoryKey, patch: { enabled?: boolean; auth?: AuthLevel }) => {
     if (!key) return buildSnapshot()
     setCategory(key, patch ?? {})
+    invalidateCapture()
     manager?.sync()
     notifyStateChange()
     // 聊天是「导入解析」型：开启但还没给导出文件时，主动引导
@@ -227,6 +254,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.setPause, (_e, minutes: number) => {
     setPause(Number(minutes) || 0)
+    invalidateCapture()
     manager?.sync()
     notifyStateChange()
     return buildSnapshot()
@@ -234,6 +262,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.setExclusions, (_e, patch: Record<string, string[]>) => {
     setExclusions(patch)
+    invalidateCapture()
     notifyStateChange()
     return buildSnapshot()
   })
@@ -246,19 +275,21 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.setGeneral, (_e, patch: Record<string, unknown>) => {
     setGeneral(patch as Parameters<typeof setGeneral>[0])
+    if ('memoAutoTasks' in patch||'ai' in patch)invalidateCapture()
     // 学习联动开关变更：立即启停桥服务（默认关闭，仅回环监听）
     if (patch && typeof patch === 'object' && 'bridge' in patch) syncBridge(defaultUserDataDir)
+    // 能耗采样开关变更：拉起/停止采样子进程
+    if (patch && typeof patch === 'object' && 'energy' in patch) manager?.reloadEnergy()
     notifyStateChange()
     return buildSnapshot()
   })
 
-  ipcMain.handle(IPC.getTimeline, () => getRawEvents(todayStr(), 300))
-
-  ipcMain.handle(IPC.getHighlights, () => {
-    const day = todayStr()
-    const [f, t] = dayBounds(day)
-    return computeHighlights(getRawEventsRange(day, f, t))
+  ipcMain.handle(IPC.getTimeline, (_e,hour?:number) => {
+    if (hour!==undefined && (!Number.isInteger(hour) || hour<0 || hour>23)) throw Error('无效的小时')
+    return getRawEvents(todayStr(),300,hour)
   })
+
+  ipcMain.handle(IPC.getHighlights, () => getDayHighlights(todayStr()))
 
   ipcMain.handle(IPC.getProfile, () => currentProfile())
 
@@ -270,6 +301,11 @@ function registerIpc(): void {
   ipcMain.handle(IPC.generateReport, async (_e, day?: string) => generateReport(day ?? todayStr()))
 
   ipcMain.handle(IPC.getReport, (_e, day?: string) => getReport(day ?? todayStr()))
+  ipcMain.handle(IPC.usageReport, (_e, day, mode) => usageReport(day, mode))
+  ipcMain.handle(IPC.exportWeek, async (_e, day, format) => {
+    if (format !== 'md' && format !== 'pdf') throw new Error('无效格式')
+    return (await generateWeeklyReport(day, format)).file
+  })
 
   ipcMain.handle(IPC.exportReport, async (_e, day: string, format: 'md' | 'pdf') => {
     const r = getReport(day) ?? (await generateReport(day))
@@ -277,6 +313,10 @@ function registerIpc(): void {
   })
 
   ipcMain.handle(IPC.aiStatus, () => ollamaStatus())
+
+  // 能耗：实时一帧 / 今日聚合
+  ipcMain.handle(IPC.energyNow, () => manager?.power.latest ?? null)
+  ipcMain.handle(IPC.energyToday, () => buildEnergyToday())
 
   ipcMain.handle(IPC.getChats, (_e, day?: string) => getChats(day ?? todayStr()))
 
@@ -329,8 +369,8 @@ function registerIpc(): void {
   })
 
   ipcMain.handle(IPC.parseChat, (_e, filePath: string) => {
-    const result = parseChatExport(filePath)
-    for (const ev of chatEventsFromParse(filePath, result)) insertRawEvent(ev)
+    const result = parseChatExport(filePath,lines=>{void importChatTasks(lines).catch(()=>audit('memo:chat-failed',{}))})
+    insertRawEvents(chatEventsFromParse(filePath, result))
     setGeneral({ chatExportPath: filePath })
     manager?.sync()
     notifyStateChange()
@@ -363,11 +403,35 @@ function registerIpc(): void {
   })
 
   // ---- 任务 / 计划 / 搜索 ----
+  ipcMain.handle(IPC.memosList, () => listMemos())
+  ipcMain.handle(IPC.agenda, () => agendaTasks())
+  ipcMain.handle(IPC.assistant, (_e, mode, query, memoId) => consult(mode,query,memoId))
+  ipcMain.handle(IPC.schedule, (_e, drafts) => {
+    const ids=scheduleTasks(drafts)
+    invalidateTop3()
+    pushRemindersNow()
+    return ids
+  })
+  ipcMain.handle(IPC.snooze, (_e,id) => {
+    const ok=snoozeTask(id)
+    if(ok)pushRemindersNow()
+    return ok
+  })
+  ipcMain.handle(IPC.workspace, (e,key,input)=>{
+    if(!win||e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame)throw Error('窗口未就绪')
+    return workspace(win,key,input)
+  })
+  ipcMain.handle(IPC.memoScan, (_e, source, text, auto) => scanMemos(source,text,auto===true))
+  ipcMain.handle(IPC.memoStart, () => startMemoModel())
+  ipcMain.handle(IPC.memosSave, (_e, value, immediate) => saveMemo(value, immediate === true))
+  ipcMain.handle(IPC.memosDelete, (_e, id) => deleteMemo(id))
   ipcMain.handle(IPC.tasksList, (_e, day?: string) => listTasks(day ?? todayStr()))
   ipcMain.handle(IPC.tasksAdd, (_e, title: string) => addManualTask(todayStr(), String(title ?? '')))
   ipcMain.handle(IPC.tasksSetStatus, (_e, id: number, status: 'open' | 'done' | 'dismissed') => {
-    const t = listTasks(todayStr(), true).find((x) => x.id === Number(id))
+    const t = getTaskById(Number(id))
+    if(!t||!['open','done','dismissed'].includes(status))return false
     setTaskStatus(Number(id), status)
+    pushRemindersNow()
     invalidateTop3()
     // 行动层闭环：任务完成 → 桌宠庆祝气泡
     if (status === 'done' && t) {
@@ -436,6 +500,8 @@ function registerIpc(): void {
     const result = migrateDataDir(t, defaultUserDataDir, () => {
       manager?.stopAll()
       stopScheduler()
+      disconnectCapture()
+      stopAgent()
       closeStore()
     })
     audit('data:migrate', { target: t, ok: result.ok, message: result.message })
@@ -447,6 +513,7 @@ function registerIpc(): void {
     })
     if (result.ok) {
       quitting = true
+      stopMemoModel()
       app.exit(0)
     }
     return result
@@ -465,16 +532,19 @@ void app.whenReady()
   if (cryptoRes.fallback) audit('crypto:dpapi-fallback', {})
   initConfig(userData)
   openStore(userData)
+  connectCapture(()=>{if(win&&!win.isDestroyed())win.webContents.send(IPC.memoIncoming)})
+  void resumeAgent().catch(()=>audit('memo:agent-unavailable',{}))
   syncBridge(defaultUserDataDir)
 
   // 事件流：入库 → 提醒检测 → 推送 UI
   manager = new SensorManager(
     (events: UnifiedEvent[]) => {
-      for (const e of events) insertRawEvent(e)
+      insertRawEvents(events)
       reminders.observe(events)
       if (win && !win.isDestroyed()) win.webContents.send(IPC.pushEvents, events)
     },
-    () => notifyStateChange()
+    () => notifyStateChange(),
+    onPowerSample
   )
   reminders.setNotifier((r, source) => {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.pushReminders, r)
@@ -482,12 +552,24 @@ void app.whenReady()
     if (source === 'click') showWindow()
     updateTray()
   })
-  startScheduler()
+  startScheduler(() => manager?.sync())
   // L1：上次退出前未送达的证据回写，启动后自动补交
   void flushOutbox()
   // 晨间简报：解锁/唤醒时推送（05:00–12:00，每天一次）
-  powerMonitor.on('unlock-screen', () => maybeMorningBriefing('unlock'))
-  powerMonitor.on('resume', () => maybeMorningBriefing('resume'))
+  powerMonitor.on('lock-screen', () => {blockSession({locked:true});manager?.setSessionState({locked: true})})
+  powerMonitor.on('suspend', () => {blockSession({sleeping:true});manager?.setSessionState({sleeping: true})})
+  powerMonitor.on('unlock-screen', () => {
+    blockSession({locked:false})
+    manager?.setSessionState({locked: false})
+    void maybeMorningBriefing('unlock')
+  })
+  powerMonitor.on('resume', () => {
+    const locked = powerMonitor.getSystemIdleState(300) === 'locked'
+    blockSession({sleeping:false,locked})
+    manager?.setSessionState(locked ? {sleeping: false, locked: true} : {sleeping: false})
+    if (!locked) void maybeMorningBriefing('resume')
+  })
+  if (powerMonitor.getSystemIdleState(300) === 'locked') {blockSession({locked:true});manager.setSessionState({locked: true})}
   manager.sync()
   registerIpc()
   createWindow()
@@ -512,6 +594,9 @@ void app.whenReady()
 
 app.on('before-quit', () => {
   quitting = true
+  disconnectCapture()
+  stopAgent()
+  stopMemoModel()
   manager?.stopAll()
   stopScheduler()
   stopBridge()

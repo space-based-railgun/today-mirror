@@ -1,67 +1,20 @@
-// 前台窗口传感器：常驻 PowerShell 通过 user32 轮询（2.5s）
-// 仅变化时 + 每 30s 心跳输出 JSONL；携带键盘/鼠标空闲秒数（GetLastInputInfo）。
-// 空闲 ≥5 分钟的事件标记 idle=true，不计入专注/时长统计。
+// 前台窗口采样：优先使用独立 Win32 进程，两种后端共用过滤与启停逻辑。
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+import { createInterface } from 'node:readline'
+import { app } from 'electron'
 import type { UnifiedEvent } from '../../../../shared/types'
+import { audit } from '../audit'
+import { encodePsCommand } from '../ps'
 import { sanitizeText } from '../sanitize'
 import { isAppExcluded, isTitleExcluded } from './exclusions'
-import { spawnPersistentPowerShell, type PersistentPs } from '../ps'
-
-const FOREGROUND_SCRIPT = `
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -TypeDefinition @"
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-public class FGWin {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
-  [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
-  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
-  [DllImport("kernel32.dll")] public static extern uint GetTickCount();
-}
-"@
-$cache = @{}
-$last = ''
-$lastEmit = 0
-$info = New-Object FGWin+LASTINPUTINFO
-$info.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf($info)
-while ($true) {
-  try {
-    $h = [FGWin]::GetForegroundWindow()
-    if ($h -ne [IntPtr]::Zero) {
-      $sb = New-Object System.Text.StringBuilder 1024
-      [void][FGWin]::GetWindowText($h, $sb, 1024)
-      $title = $sb.ToString()
-      $wpid = [uint32]0
-      [void][FGWin]::GetWindowThreadProcessId($h, [ref]$wpid)
-      $proc = ''
-      if ($wpid -gt 0) {
-        if (-not $cache.ContainsKey($wpid)) {
-          try { $cache[$wpid] = (Get-Process -Id $wpid -ErrorAction Stop).ProcessName } catch { $cache[$wpid] = '' }
-        }
-        $proc = $cache[$wpid]
-      }
-      [void][FGWin]::GetLastInputInfo([ref]$info)
-      $idleSec = [int](([FGWin]::GetTickCount() - $info.dwTime) / 1000)
-      $key = "$wpid|$title"
-      $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-      if ($key -ne $last -or ($nowMs - $lastEmit) -ge 30000) {
-        $last = $key
-        $lastEmit = $nowMs
-        $obj = @{ ts = $nowMs; proc = $proc; pid = $wpid; title = $title; idle = $idleSec }
-        ($obj | ConvertTo-Json -Compress)
-      }
-    }
-  } catch {}
-  Start-Sleep -Milliseconds 2500
-}
-`
+import { FOREGROUND_SCRIPT } from './foregroundFallback'
+import { isSystemApp } from '../activity'
 
 interface FgLine {
   ts: number
   proc: string
-  pid: number
   title: string
   idle: number
 }
@@ -69,8 +22,9 @@ interface FgLine {
 const IDLE_THRESHOLD_SEC = 300
 
 export class ForegroundSensor {
-  private ps: PersistentPs | null = null
-  private _running = false
+  private child: ChildProcess | null = null
+  private retry: NodeJS.Timeout | null = null
+  private counting = false
 
   constructor(
     private emit: (e: UnifiedEvent) => void,
@@ -79,56 +33,80 @@ export class ForegroundSensor {
   ) {}
 
   get running(): boolean {
-    return this._running
+    return !!this.child || !!this.retry
   }
 
   start(): void {
-    if (this._running) return
-    this._running = true
-    let restarts = 0
-    const boot = () => {
-      this.ps = spawnPersistentPowerShell(
-        FOREGROUND_SCRIPT,
-        (line) => {
-          try {
-            const m = JSON.parse(line) as FgLine
-            if (!m.proc) return
-            const idle = m.idle ?? 0
-            this.onForeground({ proc: m.proc, title: m.title ?? '', ts: m.ts, idleSec: idle })
-            if (isAppExcluded(m.proc)) return
-            if (isTitleExcluded(m.title ?? '')) return
-            const s = sanitizeText(`${m.proc} · ${m.title ?? ''}`, 200)
-            this.emit({
-              ts: m.ts,
-              source: 'app',
-              app: m.proc,
-              windowTitle: m.title ?? '',
-              action: 'focus',
-              summary: s.text,
-              sensitive: s.sensitive,
-              idle: idle >= IDLE_THRESHOLD_SEC
-            })
-          } catch { /* 跳过坏行 */ }
-        },
-        () => {
-          if (!this._running) return
-          restarts++
-          if (restarts <= 3) {
-            setTimeout(() => {
-              if (this._running) boot()
-            }, 2000 * restarts)
-          } else {
-            this.onCrash()
-          }
-        }
-      )
+    if (this.running) return
+    const exe = path.join(app.getAppPath(), 'native', 'bin', 'foreground.exe')
+    this.launch(existsSync(exe) ? exe : null, 0)
+  }
+
+  private launch(native: string | null, attempt: number): void {
+    const args = native ? [String(process.pid)] : [
+      '-NoProfile', '-NonInteractive', '-EncodedCommand', encodePsCommand(FOREGROUND_SCRIPT)
+    ]
+    const child = spawn(native ?? 'powershell.exe', args, {
+      windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']
+    })
+    this.child = child
+    if (!attempt) audit('sensor:backend', { sensor: 'appWindow', backend: native ? 'win32' : 'powershell' })
+    const lines = createInterface({ input: child.stdout })
+    lines.on('line', (line) => {
+      if (this.child === child) this.accept(line)
+    })
+    // spawn 失败也会触发 close。只在这里重试，忽略停止或重启前的旧进程。
+    child.once('error', () => { /* close 统一处理 */ })
+    child.once('close', () => {
+      if (this.child !== child) return
+      this.child = null
+      if (native) {
+        this.launch(null, 0)
+      } else if (attempt < 3) {
+        this.retry = setTimeout(() => {
+          this.retry = null
+          this.launch(null, attempt + 1)
+        }, 2000 * (attempt + 1))
+      } else {
+        this.onCrash()
+      }
+    })
+  }
+
+  private accept(line: string): void {
+    let m: FgLine
+    try { m = JSON.parse(line.trim()) } catch { return }
+    if (!m || !m.proc || typeof m.proc !== 'string' || typeof m.title !== 'string' ||
+        !Number.isFinite(m.ts) || !Number.isFinite(m.idle)) return
+    if (isSystemApp(m.proc) || isAppExcluded(m.proc) || isTitleExcluded(m.title)) {
+      this.onForeground({ proc: '', title: '', ts: m.ts, idleSec: IDLE_THRESHOLD_SEC })
+      this.interrupt(m.ts)
+      return
     }
-    boot()
+    this.onForeground({ proc: m.proc, title: m.title, ts: m.ts, idleSec: m.idle })
+    this.counting = m.idle < IDLE_THRESHOLD_SEC
+    const summary = sanitizeText(m.proc + ' · ' + m.title, 200)
+    const title = sanitizeText(m.title, 160)
+    this.emit({
+      ts: m.ts, source: 'app', app: m.proc, windowTitle: title.text, action: 'focus',
+      summary: summary.text, sensitive: summary.sensitive || title.sensitive,
+      idle: m.idle >= IDLE_THRESHOLD_SEC
+    })
+  }
+
+  // 只记录一次匿名分界，避免系统窗口的标题入库，也避免将该段时间归到上一个应用。
+  private interrupt(ts: number): void {
+    if (!this.counting) return
+    this.counting = false
+    this.emit({ts, source: 'app', action: 'focus', app: '系统界面', idle: true, summary: '活跃计时中断'})
   }
 
   stop(): void {
-    this._running = false
-    this.ps?.stop()
-    this.ps = null
+    if (this.retry) clearTimeout(this.retry)
+    this.retry = null
+    const child = this.child
+    this.child = null
+    child?.kill()
+    this.interrupt(Date.now())
   }
 }

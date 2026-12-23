@@ -1,65 +1,34 @@
-// 今日驾驶舱：左=开关与隐私 中=时间轴与提醒 右=画像与热点
-import { useEffect, useRef, useState } from 'react'
-import type { AppSnapshot, HighlightSet, ProfileData, UnifiedEvent } from '../../../../shared/types'
+import { useEffect, useState } from 'react'
+import type { UsageReport, HighlightSet, ProfileData, UnifiedEvent } from '../../../../shared/types'
 import { CATEGORY_ORDER } from '../../../../shared/types'
 import { api } from '../api'
 import { useApp } from '../state'
 import { MiniSwitchRow } from '../components/SwitchCards'
+import type {DeskRequest} from '../../../../shared/brief'
+import {DayDesk} from '../components/DayDesk'
 import { TasksPlanCard } from '../components/TasksPlanCard'
 import { ReminderStack } from '../components/ReminderStack'
-import { ProfilePanel, LocalHotspotPanel, ExternalHotspotPanel } from '../components/Panels'
+import { ExternalHotspotPanel } from '../components/Panels'
 import { SearchPanel } from '../components/SearchPanel'
 import { PrivacyLight } from '../components/PrivacyLight'
+import { EnergyPanel } from '../components/EnergyPanel'
 import { prettyApp } from '../stats'
 
-function hhmm(ts: number): string {
-  const d = new Date(ts)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
 
-export function Dashboard({ goSettings }: { goSettings: () => void }) {
-  const { snap, reminders, dismissReminder, refresh } = useApp()
-  const [events, setEvents] = useState<UnifiedEvent[]>([])
-  const [highlights, setHighlights] = useState<HighlightSet | null>(null)
-  const [profile, setProfile] = useState<ProfileData | null>(null)
-  const seenKeys = useRef<Set<string>>(new Set())
+import { Icon, type ViewKey } from '../components/TopBar'
+import { dateKey, duration, compareText } from '../../../../shared/usage'
 
-  const poll = async () => {
-    try {
-      const [tl, hl] = await Promise.all([api.getTimeline(), api.getHighlights()])
-      setEvents(tl)
-      for (const e of tl) seenKeys.current.add(`${e.ts}|${e.app}|${e.summary}`)
-      setHighlights(hl)
-    } catch { /* 忽略轮询失败 */ }
-  }
+type Nav = {go:(v:ViewKey)=>void}
 
-  useEffect(() => {
-    void poll()
-    void api.getProfile().then(setProfile).catch(() => undefined)
-    const t = setInterval(() => void poll(), 6000)
-    const p = setInterval(() => void api.getProfile().then(setProfile).catch(() => undefined), 60000)
-    const off = api.onEvents((batch) => {
-      setEvents((prev) => {
-        const fresh = batch.filter((e) => !seenKeys.current.has(`${e.ts}|${e.app}|${e.summary}`))
-        for (const e of fresh) seenKeys.current.add(`${e.ts}|${e.app}|${e.summary}`)
-        return [...fresh, ...prev].slice(0, 400)
-      })
-    })
-    return () => {
-      clearInterval(t)
-      clearInterval(p)
-      off()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
+export function ToolsPage({view,go,tasks}:Nav & {view:'inbox'|'explore'|'control';tasks:()=>void}) {
+  const {snap,reminders,dismissReminder,refresh}=useApp()
   if (!snap) return null
-  const paused = snap.privacy.state === 'paused'
-
-  return (
-    <div className="dash">
-      {/* 左栏：开关与隐私 */}
-      <div className="dash-col">
+  const paused=snap.privacy.state==='paused'
+  return <div className="view-scroll"><div className="desk tools">
+    <div className="page-heading"><h1>{{inbox:'提醒中心',explore:'资讯与搜索',control:'采集管理'}[view]}</h1></div>
+    {view==='inbox' && <ReminderStack items={reminders} onDismiss={dismissReminder} go={go} tasks={tasks}/>}
+    {view==='explore' && <div className="tools-stack"><SearchPanel/><ExternalHotspotPanel/></div>}
+    {view==='control' && <div className="tools-stack">
         <div className="glass hud">
           <div className="card-title"><span className="bar" />总开关</div>
           <div className="switch-row">
@@ -91,72 +60,156 @@ export function Dashboard({ goSettings }: { goSettings: () => void }) {
         <div className="glass hud">
           <div className="card-title"><span className="bar" />分类开关</div>
           {CATEGORY_ORDER.map((k) => (
-            <MiniSwitchRow key={k} snap={snap} k={k} onOpen={goSettings} />
+            <MiniSwitchRow key={k} snap={snap} k={k} onOpen={()=>go('settings')} />
           ))}
         </div>
-      </div>
 
-      {/* 中栏：重点 / 提醒 / 时间轴 */}
-      <div className="dash-col">
-        <div className="glass hud">
-          <div className="card-title"><span className="bar" />今日重点 <span style={{ letterSpacing: 0, marginLeft: 'auto', fontSize: 10.5 }}>按使用时长与浏览主题汇总 · 悬停看详情</span></div>
-          {highlights && highlights.topApps.length > 0 ? (
-            <div className="hl-rows">
-              {highlights.topApps.length > 0 && (
-                <div className="hl-row" title="按前台使用时长合计（空闲时间已剔除）">
-                  <span className="hl-k">用时</span>
-                  <span className="hl-v">
-                    {highlights.topApps.slice(0, 3).map((a) => `${prettyApp(a.app)} ${a.minutes} 分钟`).join(' · ')}
-                  </span>
-                </div>
-              )}
-              {highlights.focusSegments.slice(0, 1).map((f, i) => (
-                <div className="hl-row hl-em" key={i} title="连续停留在同一应用且不少于 25 分钟">
-                  <span className="hl-k">专注</span>
-                  <span className="hl-v">{prettyApp(f.app)} 连续 {f.minutes} 分钟（{hhmm(f.start)}–{hhmm(f.end)}）</span>
-                </div>
-              ))}
-              {highlights.topics.filter((t) => t.topic !== '其他').slice(0, 2).length > 0 && (
-                <div className="hl-row" title="按浏览器访问的网站主题归类">
-                  <span className="hl-k">主题</span>
-                  <span className="hl-v">
-                    {highlights.topics.filter((t) => t.topic !== '其他').slice(0, 2).map((t) => `${t.topic} ${t.count} 次`).join(' · ')}
-                  </span>
-                </div>
-              )}
-              {highlights.errorCount > 0 && (
-                <div className="hl-row" title="Windows 系统/应用日志中的错误与警告">
-                  <span className="hl-k">异常</span>
-                  <span className="hl-v">系统错误/警告 {highlights.errorCount} 条（详见时间轴或日报）</span>
-                </div>
-              )}
-              {highlights.sensitiveCount > 0 && (
-                <div className="hl-row" title="剪贴板/屏幕中检测到敏感模式，原文已自动脱敏">
-                  <span className="hl-k">隐私</span>
-                  <span className="hl-v">敏感内容出现 {highlights.sensitiveCount} 次（已自动脱敏，原文未保存）</span>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="empty-hint">开启采集后，今日重点会出现在这里（用时/专注/主题/异常）。</div>
-          )}
-        </div>
 
-        <div className="glass hud">
-          <div className="card-title"><span className="bar" />实时提醒</div>
-          <ReminderStack items={reminders} onDismiss={dismissReminder} />
-        </div>
+      <button onClick={()=>go('settings')}>更多设置与排除名单</button>
+    </div>}
+  </div></div>
+}
 
-        <TasksPlanCard events={events} highlights={highlights} profile={profile} />
-      </div>
-
-      {/* 右栏：画像与热点 */}
-      <div className="dash-col">
-        <ProfilePanel profile={profile} highlights={highlights} />
-        <LocalHotspotPanel highlights={highlights} />
-        <ExternalHotspotPanel />
-        <SearchPanel />
-      </div>
+function Activity({usage,go,selected,select}:Nav & {usage:UsageReport|null;selected?:number;select:(hour?:number)=>void}) {
+  const [at,setAt]=useState<number|null>(null)
+  const day=usage?.slots[0].current
+  const hours=day?.hours ?? Array<number|null>(24).fill(null)
+  const max=Math.max(15,...hours.map(v=>v??0))
+  const now=new Date().getHours()
+  return <section className="glass activity">
+    <div className="desk-line"><h2>今日活跃</h2>
+      <button className="jump" onClick={()=>go('report')}>查看日报 <Icon name="arrow"/></button>
     </div>
-  )
+    <div className="daily-metrics">
+      <div><strong>{day?duration(day.active):'暂无记录'}</strong>
+        <small>{usage?.paired?'较昨天同期 '+compareText(usage,'active'):'已排除系统界面与空闲时段'}</small></div>
+      <div><b>{day?duration(day.focus):'—'}</b><small>累计专注</small></div>
+      <div><b>{day?day.switches+' 次':'—'}</b><small>应用切换</small></div>
+    </div>
+    <div className="active-plot" onMouseLeave={()=>setAt(null)}>
+      {hours.map((v,i)=><button key={i} onMouseEnter={()=>setAt(i)} onFocus={()=>setAt(i)} onBlur={()=>setAt(null)}
+        className={i===now?'now':''} aria-pressed={selected===i} aria-label={'查看 '+i+' 点的活动'} disabled={i>now}
+        onClick={()=>select(selected===i?undefined:i)}>
+        {at===i && <em style={{left:i<4?0:'auto',right:i>19?0:'auto'}}>{i} 点 · {i>now?'尚未到来':v===null?'无记录':duration(v)}</em>}
+        <i className={v?'used':''} style={{height:v?Math.max(6,v/max*100)+'%':3}}/>
+        {i%4===0 && <span>{String(i).padStart(2,'0')}</span>}
+      </button>)}
+    </div>
+  </section>
+}
+
+export function Dashboard({go,startTasks,plan,read}:Nav & {startTasks:boolean;plan:(r:DeskRequest)=>void;read:(id:string)=>void}) {
+  const {snap,reminders}=useApp()
+  const [hour,selectHour]=useState<number>()
+  const [tab,setTab]=useState<import('../components/TasksPlanCard').Tab>(startTasks?'tasks':'timeline')
+  const [day,setDay]=useState(()=>dateKey(new Date()))
+  const [usage,setUsage]=useState<UsageReport|null>(null)
+  useEffect(()=>{
+    let live=true
+    const pull=()=>{if(!document.hidden) void api.usageReport(dateKey(new Date()),'day').then(r=>{
+      if(!live)return
+      if(day!==r.start){selectHour(undefined);setDay(r.start)}
+      setUsage(r)
+    }).catch(()=>{})}
+    pull()
+    const id=setInterval(pull,30000)
+    document.addEventListener('visibilitychange',pull)
+    return ()=>{live=false;clearInterval(id);document.removeEventListener('visibilitychange',pull)}
+  },[snap?.privacy.state,day])
+  const [events, setEvents] = useState<UnifiedEvent[]>([])
+  const [highlights, setHighlights] = useState<HighlightSet | null>(null)
+  const [profile, setProfile] = useState<ProfileData | null>(null)
+  const showTimeline=tab==='timeline'
+
+  useEffect(() => {
+    let alive = true
+    let busy = false
+    let revision = 0
+    let synced = -1
+    let last: HighlightSet | null = null
+    const poll = async () => {
+      if (document.hidden || busy) return
+      busy = true
+      const atStart = revision
+      try {
+        const hl = await api.getHighlights()
+        if (!alive || (synced === atStart && last?.eventCount === hl.eventCount &&
+            last.firstTs === hl.firstTs && last.lastTs === hl.lastTs)) return
+        const tl = showTimeline ? await api.getTimeline(hour) : null
+        if (!alive) return
+        setHighlights(hl)
+        if (atStart !== revision) return
+        synced = atStart
+        last = hl
+        if(tl) setEvents(tl)
+      } catch { /* 下一轮重试 */ } finally { busy = false }
+    }
+    const loadProfile = () => {
+      if (!document.hidden) void api.getProfile().then((p) => { if (alive) setProfile(p) }).catch(() => undefined)
+    }
+    const onVisible = () => {
+      if (document.hidden) return
+      revision++
+      void poll()
+      loadProfile()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    onVisible()
+    const t = setInterval(() => void poll(), 6000)
+    const p = setInterval(loadProfile, 60000)
+    const off = showTimeline ? api.onEvents((batch) => {
+      revision++
+      if (document.hidden) return
+      setEvents((prev) => {
+        const key = (e: UnifiedEvent) => `${e.ts}|${e.app}|${e.summary}`
+        const seen = new Set(prev.map(key))
+        const fresh = batch.filter(e=>(hour===undefined||new Date(e.ts).getHours()===hour) && !seen.has(key(e)))
+        return fresh.length ? [...fresh.reverse(), ...prev].slice(0, 300) : prev
+      })
+    }) : ()=>{}
+    return () => {
+      alive = false
+      document.removeEventListener('visibilitychange', onVisible)
+      clearInterval(t)
+      clearInterval(p)
+      off()
+    }
+  }, [hour,day,showTimeline])
+
+
+  const rank=usage?.total.apps ?? []
+  return <div className="view-scroll"><div className="desk">
+    <div className="page-heading">
+      <h1>今日概览</h1><span>{new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})}</span>
+      <button className="primary" onClick={()=>go('assistant')}>✦ 私人助理</button>
+      <button className="jump" onClick={()=>go('inbox')}><Icon name="inbox"/>{reminders.length?'查看 '+reminders.length+' 条提醒':'暂无提醒'}</button>
+    </div>
+    <DayDesk plan={plan} read={read} assistant={()=>plan({drafts:[],notice:''})}/>
+    <div className="home-grid">
+      <Activity usage={usage} go={go} selected={hour} select={next=>{
+        if(next!==hour)setEvents([])
+        selectHour(next); setTab('timeline')
+      }}/>
+      <EnergyPanel compact go={go}/>
+      <div className="workbench"><TasksPlanCard events={events} highlights={highlights} profile={profile}
+        tab={tab} setTab={setTab} hour={hour} clearHour={()=>{setEvents([]);selectHour(undefined)}}/></div>
+      <aside className="insights">
+        <section className="glass">
+          <div className="desk-line"><h2>应用用时</h2><small>今日</small></div>
+          {!rank.length && <div className="empty-hint">有应用用时后会显示排行</div>}
+          {rank.slice(0,5).map((a,i)=><div key={a.app} className="rank-line">
+            <span>{prettyApp(a.app)}</span><b>{duration(a.minutes)}</b>
+            <i><i style={{width:a.minutes/rank[0].minutes*100+'%',background:['#65dfbd','#86aafa','#c5a5ff','#f6c987','#f39c98'][i]}}/></i>
+          </div>)}
+        </section>
+        <section className="glass">
+          <div className="desk-line"><h2>今日记录</h2><small>{highlights?.eventCount??0} 条</small></div>
+          <div className="counts">系统异常 {highlights?.errorCount??0} 次　·　敏感内容 {highlights?.sensitiveCount??0} 次</div>
+          {highlights?.hotFiles.slice(0,3).map(f=><div key={f.name} className="file-count"><span>{f.name.split(/[\\/]/).pop()}</span><b>× {f.count}</b></div>)}
+          {highlights?.topics.filter(t=>t.topic!=='其他').slice(0,2).map(t=><div className="file-count" key={t.topic}><span>{t.topic}</span><b>{t.count} 次</b></div>)}
+        </section>
+        {!!profile?.insights.length && <section className="glass"><h2>使用习惯</h2>{profile.insights.map((v,i)=><p key={i}>{v}</p>)}</section>}
+      </aside>
+    </div>
+  </div></div>
 }

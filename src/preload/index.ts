@@ -1,6 +1,6 @@
 // 渲染进程桥：contextBridge 暴露类型化 API；sandbox 模式下只允许 ipcRenderer
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { IPC } from '../../shared/types'
+import { IPC, type Memo, type MemoSource } from '../../shared/types'
 
 function subscribe(channel: string, cb: (...args: unknown[]) => void): () => void {
   const listener = (_e: IpcRendererEvent, ...args: unknown[]) => cb(...args)
@@ -23,7 +23,7 @@ const api = {
   petTestBubble: () => ipcRenderer.invoke(IPC.petTestBubble) as Promise<boolean>,
 
   // 数据视图
-  getTimeline: () => ipcRenderer.invoke(IPC.getTimeline),
+  getTimeline: (hour?:number) => ipcRenderer.invoke(IPC.getTimeline,hour),
   getHighlights: () => ipcRenderer.invoke(IPC.getHighlights),
   getProfile: () => ipcRenderer.invoke(IPC.getProfile),
   getExternalHotspots: (force?: boolean) => ipcRenderer.invoke(IPC.getExternalHotspots, force),
@@ -31,8 +31,15 @@ const api = {
   // 日报
   generateReport: (day?: string) => ipcRenderer.invoke(IPC.generateReport, day),
   getReport: (day?: string) => ipcRenderer.invoke(IPC.getReport, day),
+  usageReport: (day: string, mode: 'day' | 'week') => ipcRenderer.invoke(IPC.usageReport, day, mode),
+  exportWeek: (day: string, format: 'md' | 'pdf') => ipcRenderer.invoke(IPC.exportWeek, day, format),
   exportReport: (day: string, format: 'md' | 'pdf') => ipcRenderer.invoke(IPC.exportReport, day, format),
   aiStatus: () => ipcRenderer.invoke(IPC.aiStatus),
+
+  // 能耗（轻能管家内核）
+  energyNow: () => ipcRenderer.invoke(IPC.energyNow),
+  energyToday: () => ipcRenderer.invoke(IPC.energyToday),
+  onEnergy: (cb: (s: unknown) => void) => subscribe(IPC.pushEnergy, cb as (...args: unknown[]) => void),
 
   // 数据管理
   runCleanup: () => ipcRenderer.invoke(IPC.runCleanup),
@@ -44,6 +51,17 @@ const api = {
   parseChat: (filePath: string) => ipcRenderer.invoke(IPC.parseChat, filePath),
 
   // 任务 / 计划 / 搜索
+  memosList: () => ipcRenderer.invoke(IPC.memosList),
+  agenda: () => ipcRenderer.invoke(IPC.agenda),
+  workspace: (key:string,input:unknown) => ipcRenderer.invoke(IPC.workspace,key,input),
+  consult: (mode:string,q:string,id?:string) => ipcRenderer.invoke(IPC.assistant,mode,q,id),
+  schedule: (drafts:unknown) => ipcRenderer.invoke(IPC.schedule,drafts),
+  snooze: (id:number) => ipcRenderer.invoke(IPC.snooze,id),
+  onMemoIncoming: (cb:(...args:unknown[])=>void) => subscribe(IPC.memoIncoming,cb),
+  memoScan: (source:MemoSource, text:string, auto:boolean) => ipcRenderer.invoke(IPC.memoScan,source,text,auto),
+  memoStart: () => ipcRenderer.invoke(IPC.memoStart),
+  memosSave: (memo: Memo, immediate = false) => ipcRenderer.invoke(IPC.memosSave, memo, immediate),
+  memosDelete: (id: string) => ipcRenderer.invoke(IPC.memosDelete, id),
   tasksList: (day?: string) => ipcRenderer.invoke(IPC.tasksList, day),
   tasksAdd: (title: string) => ipcRenderer.invoke(IPC.tasksAdd, title),
   tasksSetStatus: (id: number, status: 'open' | 'done' | 'dismissed') => ipcRenderer.invoke(IPC.tasksSetStatus, id, status),

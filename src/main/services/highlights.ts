@@ -3,15 +3,9 @@ import type { HighlightSet, SourceType } from '../../../shared/types'
 import type { RawRow } from './store'
 import { FILE_NOISE_RE } from './noise'
 
-const FOCUS_THRESHOLD_MIN = 25
+import { measureUsage } from './activity'
 
 const SOURCE_KEYS: SourceType[] = ['app', 'file', 'browser', 'system', 'clipboard', 'screen', 'chat']
-
-interface AppSpan {
-  app: string
-  start: number
-  end: number
-}
 
 const TOPIC_RULES: { topic: string; keywords: string[] }[] = [
   { topic: '开发编程', keywords: ['github', 'gitlab', 'stackoverflow', 'code', 'api', 'css', 'javascript', 'typescript', 'python', 'rust', 'java', 'npm', 'node', 'vscode', '博客', '编程', '代码', 'docs', 'npmjs'] },
@@ -32,10 +26,10 @@ export function classifyTopic(domain: string, title: string): string {
   return '其他'
 }
 
+export type HighlightRow = Pick<RawRow, 'ts' | 'source' | 'app' | 'action' | 'idle' | 'sensitive' | 'object' | 'summary'>
+
 /** 从当天 raw 事件计算重点集（ts 升序） */
-export function computeHighlights(rows: RawRow[]): HighlightSet {
-  const appSeconds = new Map<string, number>()
-  const histogram = new Array(24).fill(0) as number[]
+export function computeHighlights(rows: HighlightRow[]): HighlightSet {
   const fileCounts = new Map<string, number>()
   const domainCounts = new Map<string, number>()
   const topicCounts = new Map<string, number>()
@@ -44,22 +38,17 @@ export function computeHighlights(rows: RawRow[]): HighlightSet {
   let firstTs = 0
   let lastTs = 0
 
-  const spans: AppSpan[] = []
+  const apps: HighlightRow[] = []
+  const sourceCounts = Object.fromEntries(SOURCE_KEYS.map((k) => [k, 0])) as Record<SourceType, number>
   for (const r of rows) {
+    sourceCounts[r.source] = (sourceCounts[r.source] ?? 0) + 1
+    if (r.source === 'app' && r.action === 'focus') apps.push(r)
     if (!firstTs || r.ts < firstTs) firstTs = r.ts
     if (r.ts > lastTs) lastTs = r.ts
     if (r.sensitive) sensitiveCount++
     if (r.action === 'error') errorCount++
 
-    if (r.source === 'app' && r.action === 'focus') {
-      if (r.idle) continue // 空闲心跳：切断专注段，不计入时长
-      const prev = spans[spans.length - 1]
-      if (prev && prev.app === r.app && r.ts - prev.end <= 120_000) {
-        prev.end = r.ts
-      } else {
-        spans.push({ app: r.app, start: r.ts, end: r.ts + 2500 })
-      }
-    } else if (r.source === 'file') {
+    if (r.source === 'file') {
       const k = r.object || '(未知)'
       fileCounts.set(k, (fileCounts.get(k) ?? 0) + 1)
     } else if (r.source === 'browser' && r.action === 'visit') {
@@ -70,37 +59,9 @@ export function computeHighlights(rows: RawRow[]): HighlightSet {
     }
   }
 
-  // 心跳事件本身不携带时长，用相邻 span 补齐：把 span.end 拉到下一个「不同 app」或「空闲开始」的 ts
-  for (let i = 0; i < spans.length; i++) {
-    const stopRow = rows.find((r) => r.source === 'app' && r.ts > spans[i].end && (r.idle || r.app !== spans[i].app))
-    const end = stopRow ? Math.min(stopRow.ts, spans[i].end + 30 * 60_000) : Math.min(lastTs, spans[i].end + 30 * 60_000)
-    spans[i] = { ...spans[i], end: Math.max(spans[i].end, end) }
-  }
-
-  for (const s of spans) {
-    const sec = Math.max(0, Math.round((s.end - s.start) / 1000))
-    appSeconds.set(s.app, (appSeconds.get(s.app) ?? 0) + sec)
-    const startH = new Date(s.start).getHours()
-    const endH = new Date(s.end).getHours()
-    for (let h = startH; h <= endH && h < 24; h++) {
-      histogram[h] += sec / Math.max(1, endH - startH + 1)
-    }
-  }
-
-  const sourceCounts = Object.fromEntries(SOURCE_KEYS.map((k) => [k, 0])) as Record<SourceType, number>
-  for (const r of rows) sourceCounts[r.source] = (sourceCounts[r.source] ?? 0) + 1
-
-  const focusSegments = spans
-    .map((s) => ({ app: s.app, start: s.start, end: s.end, minutes: Math.round((s.end - s.start) / 60000) }))
-    .filter((s) => s.minutes >= FOCUS_THRESHOLD_MIN)
-    .sort((a, b) => b.minutes - a.minutes)
-    .slice(0, 6)
-
-  const topApps = [...appSeconds.entries()]
-    .map(([app, sec]) => ({ app, minutes: Math.round(sec / 60) }))
-    .filter((x) => x.minutes >= 1)
-    .sort((a, b) => b.minutes - a.minutes)
-    .slice(0, 8)
+  const usage = measureUsage(apps, lastTs + 1)
+  const topApps = usage.apps.slice(0,8)
+  const focusSegments = usage.segments ?? []
 
   const hotFiles = [...fileCounts.entries()]
     .filter(([name]) => !FILE_NOISE_RE.test(name))
@@ -121,7 +82,7 @@ export function computeHighlights(rows: RawRow[]): HighlightSet {
     topApps,
     hotFiles,
     focusSegments,
-    switchCount: Math.max(0, spans.length - 1),
+    switchCount: usage.switches,
     errorCount,
     sensitiveCount,
     topDomains,
@@ -129,7 +90,7 @@ export function computeHighlights(rows: RawRow[]): HighlightSet {
     eventCount: rows.length,
     firstTs,
     lastTs,
-    activeHistogram: histogram.map((s) => Math.round(s)),
+    activeHistogram: usage.hours.map(v => (v ?? 0) * 60),
     sourceCounts
   }
 }

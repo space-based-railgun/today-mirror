@@ -7,6 +7,7 @@ interface Pattern {
 }
 
 const PATTERNS: Pattern[] = [
+  { re: /tmagent_[A-Za-z0-9_-]{36,}/g, label: '令牌' },
   { re: /(?<!\d)1[3-9]\d{9}(?!\d)/g, label: '手机号' },
   { re: /(?<!\d)\d{17}[\dXx](?!\d)/g, label: '身份证' },
   // 连续 16-19 位数字（银行卡常用长度），或 4 位分组形式

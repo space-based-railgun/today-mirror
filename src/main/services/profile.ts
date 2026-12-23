@@ -1,38 +1,41 @@
 // 长期画像：用每日摘要增量更新，跨天积累；结论均为规则推断
 import type { ProfileData, ProfileDay } from '../../../shared/types'
-import { computeHighlights } from './highlights'
-import { getRawEventsRange, getProfile, saveProfile, resetProfile, listTasks } from './store'
-import { todayStr } from './config'
+import { getDayHighlights, getUsageSamples, getProfile, saveProfile, resetProfile, usageTasks } from './store'
+import { measureUsage } from './usage'
 import { audit } from './audit'
 import { dayBounds } from './time'
 
 export function updateProfileDay(day: string): ProfileDay | null {
-  const [from, to] = dayBounds(day)
-  const rows = getRawEventsRange(day, from, to)
-  if (rows.length === 0) return null
-  const h = computeHighlights(rows)
-  const activeMinutes = h.topApps.reduce((s, a) => s + a.minutes, 0)
-  const peakHour = h.activeHistogram.indexOf(Math.max(...h.activeHistogram))
+  const h = getDayHighlights(day)
+  if (!h.eventCount) return null
+  const cutoff = Math.min(dayBounds(day)[1], Date.now())
+  const samples = getUsageSamples(day,cutoff)
+  if (!samples.length || samples.some(s=>s.idle == null)) return null
+  const usage = measureUsage(samples, cutoff)
+  const histogram = usage.hours.map(h => (h ?? 0)*60)
+  const peakHour = histogram.indexOf(Math.max(...histogram))
   const pd: ProfileDay = {
+    activityVersion: 1,
     date: day,
-    activeMinutes,
-    topApps: h.topApps.slice(0, 5),
+    activeMinutes: usage.active,
+    topApps: usage.apps.slice(0, 5),
     topTopics: h.topics.filter((t) => t.topic !== '其他').slice(0, 4),
-    focusMinutes: h.focusSegments.reduce((s, f) => s + f.minutes, 0),
-    switchCount: h.switchCount,
+    focusMinutes: usage.focus,
+    switchCount: usage.switches,
     peakHour,
-    activeHistogram: h.activeHistogram
+    activeHistogram: histogram
   }
   // 任务完成情况（行动层反馈进画像）
-  const dayTasks = listTasks(day, true).filter((t) => t.status !== 'dismissed')
-  pd.taskDone = dayTasks.filter((t) => t.status === 'done').length
-  pd.taskTotal = dayTasks.length
+  const dayTasks = usageTasks(day,day)
+  pd.taskDone = dayTasks.done
+  pd.taskTotal = dayTasks.total
 
   const prev = getProfile()
   const days = (prev?.days ?? []).filter((d) => d.date !== day)
   days.push(pd)
   days.sort((a, b) => a.date.localeCompare(b.date))
-  const recent = days.slice(-14)
+  const retained = days.slice(-14)
+  const recent = retained.filter(d=>d.activityVersion === 1)
 
   // 规则推断（均基于本机摘要）
   const insights: string[] = []
@@ -73,7 +76,7 @@ export function updateProfileDay(day: string): ProfileDay | null {
 
   const profile: ProfileData = {
     updatedAt: Date.now(),
-    days: recent,
+    days: retained,
     insights,
     totals: {
       daysTracked: recent.length,
@@ -87,7 +90,9 @@ export function updateProfileDay(day: string): ProfileDay | null {
 }
 
 export function currentProfile(): ProfileData | null {
-  return getProfile()
+  const profile = getProfile()
+  if (!profile || profile.days.some(d=>d.activityVersion===1)) return profile
+  return {...profile, insights:[], totals:{daysTracked:0,activeHours:0,topAppsOverall:[]}}
 }
 
 export function resetProfileNow(): void {

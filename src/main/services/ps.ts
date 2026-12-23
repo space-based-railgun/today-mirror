@@ -1,7 +1,5 @@
-// PowerShell 执行工具：单次执行 + 常驻流式执行（零原生依赖的 Win32 传感器通道）
-import { spawn, type ChildProcessByStdio } from 'node:child_process'
-import type { Readable } from 'node:stream'
-import { createInterface } from 'node:readline'
+// PowerShell 执行工具：单次执行
+import { spawn } from 'node:child_process'
 
 const POWERSHELL = 'powershell.exe' // Windows PowerShell 5.1，系统自带
 
@@ -45,39 +43,4 @@ export function runPowerShell(script: string, timeoutMs = 20000): Promise<string
       reject(e)
     })
   })
-}
-
-export interface PersistentPs {
-  child: ChildProcessByStdio<null, Readable, Readable>
-  stop(): void
-}
-
-/** 常驻 PowerShell：逐行回调 stdout（JSONL 传感器） */
-export function spawnPersistentPowerShell(
-  script: string,
-  onLine: (line: string) => void,
-  onExit?: () => void
-): PersistentPs {
-  const child = spawn(
-    POWERSHELL,
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodePsCommand(script)],
-    { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
-  )
-  child.stdout.setEncoding('utf8')
-  child.stderr.setEncoding('utf8')
-  const rl = createInterface({ input: child.stdout })
-  rl.on('line', (line) => {
-    const t = line.trim()
-    if (t) onLine(t)
-  })
-  // 吞掉 stderr 防止管道阻塞
-  child.stderr.on('data', () => { /* 忽略 */ })
-  child.on('close', () => onExit?.())
-  child.on('error', () => onExit?.())
-  return {
-    child,
-    stop() {
-      try { child.kill() } catch { /* 忽略 */ }
-    }
-  }
 }

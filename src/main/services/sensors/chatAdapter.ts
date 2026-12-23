@@ -30,7 +30,7 @@ function countWords(texts: string[]): string[] {
     .map(([w]) => w)
 }
 
-export function parseChatExport(filePath: string): ChatParseResult {
+export function parseChatExport(filePath: string, onImport?:(rows:{ts:number;text:string}[])=>void): ChatParseResult {
   const raw = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '')
   const lines: { ts: number; text: string }[] = []
   const dayCounts = new Map<string, number>()
@@ -69,6 +69,7 @@ export function parseChatExport(filePath: string): ChatParseResult {
   }
 
   const agg = extractHoursText(dayCounts, hours, lines)
+  onImport?.(lines)
   const peakHour = hours.indexOf(Math.max(...hours))
   const topWords = countWords(lines.map((l) => l.text))
   const sample = lines.slice(0, 3).map((l) => sanitizeText(l.text, 40).text)

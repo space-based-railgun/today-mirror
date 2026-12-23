@@ -5,6 +5,8 @@ import { getConfig, todayStr } from './config'
 import { dayBounds, } from './time'
 import { getRawEventsRange, getPlan, openTaskTitles, saveChat, listTasks } from './store'
 import { computeHighlights } from './highlights'
+import { usageReport } from './usage'
+import { inactive } from './activity'
 import { currentProfile } from './profile'
 import { audit } from './audit'
 
@@ -40,7 +42,7 @@ export function buildContextBlock(range: Range): string {
   if (range.kind === 'week') {
     const parts: string[] = []
     const profile = currentProfile()
-    const days = (profile?.days ?? []).slice(-7)
+    const days = (profile?.days ?? []).filter(d=>d.activityVersion === 1).slice(-7)
     const totalActive = days.reduce((s, d) => s + d.activeMinutes, 0)
     const totalFocus = days.reduce((s, d) => s + d.focusMinutes, 0)
     const totalSwitch = days.reduce((s, d) => s + d.switchCount, 0)
@@ -70,8 +72,10 @@ export function buildContextBlock(range: Range): string {
     return parts.filter(Boolean).join('\n')
   }
   const [from, to] = dayBounds(range.day)
-  const rows = getRawEventsRange(range.day, from, to).filter((r) => !(r.source === 'app' && r.idle))
-  const h = computeHighlights(rows)
+  const all = getRawEventsRange(range.day, from, to)
+  const h = computeHighlights(all)
+  const usage = usageReport(range.day, 'day')
+  const rows = all.filter(r => r.source !== 'app' || !inactive(r))
   const recent = rows
     .slice(-16)
     .reverse()
@@ -81,8 +85,8 @@ export function buildContextBlock(range: Range): string {
     .slice(-6)
     .map((r) => r.summary.slice(0, 50))
   const parts: string[] = [
-    `${range.day} 统计：活跃约 ${h.topApps.reduce((s, a) => s + a.minutes, 0)} 分钟，应用切换 ${h.switchCount} 次，系统错误 ${h.errorCount} 条`,
-    `应用时长：${h.topApps.slice(0, 5).map((a) => `${a.app} ${a.minutes}分钟`).join('、') || '无'}`,
+    `${range.day} 统计：${!usage.recorded ? "缺少用时记录" : usage.total.legacy ? "旧档案估算活跃 " + usage.total.active + " 分钟" : "活跃约 " + usage.total.active + " 分钟，应用切换 " + usage.total.switches + " 次"}，系统错误 ${h.errorCount} 条`,
+    `应用时长：${usage.total.apps.slice(0, 5).map((a) => `${a.app} ${a.minutes}分钟`).join('、') || '无'}`,
     `浏览主题：${h.topics.filter((t) => t.topic !== '其他').slice(0, 4).map((t) => `${t.topic} ${t.count}次`).join('、') || '无'}`,
     `专注段：${h.focusSegments.slice(0, 2).map((f) => `${f.app} ${f.minutes}分钟`).join('、') || '无'}`,
     `屏幕要点：${screenRecent.join(' ｜ ') || '无'}`,
@@ -219,7 +223,7 @@ const APP_NAMES: Record<string, string> = {
   msedge: 'Edge 浏览器',
   chrome: 'Chrome 浏览器',
   explorer: '资源管理器',
-  electron: '今日镜(开发)',
+  electron: 'Electron',
   weixin: '微信',
   wechat: '微信',
   wps: 'WPS',

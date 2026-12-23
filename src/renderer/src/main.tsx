@@ -5,6 +5,8 @@ import './styles/tokens.css'
 import './styles/base.css'
 import './styles/components.css'
 import './styles/pages.css'
+import './styles/shell.css'
+import './styles/focus.css'
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

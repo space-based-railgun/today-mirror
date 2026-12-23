@@ -1,0 +1,49 @@
+.desk .daydesk{display:grid;grid-template-columns:minmax(0, .92fr) minmax(0, 1.18fr);margin-bottom:18px;gap:28px;background:radial-gradient(ellipse at 4% 0%,#244a422e,transparent 60%),#1a2228;padding:24px 26px;min-height:244px}
+.daylead,.daylist{min-width:0}
+.daylead{display:flex;flex-direction:column;justify-content:center}
+.daystamp,.day-progress,.day-links,.daylead form,.dayrow,.daytabs,.dayundo,.repeat-row{display:flex;align-items:center;gap:10px}
+.daystamp{color:var(--cyan);font-size:13px}
+.daystamp span{height:8px;width:8px;border-radius:50%;background:currentColor}
+.daystamp b{margin-left:auto;font-size:16px;letter-spacing:1px}
+.desk .daylead h2{font-size:23px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;margin:12px 0 5px}
+.day-progress{color:var(--dim);font-size:13px;min-height:25px;flex-wrap:wrap}
+.daylead form{margin-top:17px;background:#121a1f;border:1px solid var(--border);border-radius:12px;padding:4px;gap:3px}
+.daylead form:focus-within{border-color:#79dfba69}
+.daylead form input{min-width:0;flex:1;border:none;background:transparent;box-shadow:none;padding:9px}
+.daylead form button.primary:not(:disabled){background:var(--cyan);color:#132621;font-weight:600}
+.day-links{margin:12px 0 -4px -5px;gap:13px;flex-wrap:wrap}
+.day-links .jump{font-size:13px;color:#a1e3d4}
+.daylist{border-left:1px solid var(--border);padding-left:26px}
+.daytabs{gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.daytabs button{background:transparent;border-color:transparent;color:var(--dim);padding:7px 10px}
+.daytabs b{font-weight:500;margin-left:3px}
+.daytabs button[aria-pressed=true]{background:#244640;color:var(--cyan);border:1px solid #71daba22}
+.dayrows{overflow:auto;max-height:204px;scrollbar-width:thin}
+.dayrow{gap:12px;padding:11px 4px;border-top:1px solid #ffffff0c;min-height:49px}
+.dayrow:first-child{border-top:none}
+.dayrow time{font-size:13px;color:var(--dim)}
+.dayrow.delayed time,.dayrow em{color:#f5be83;font-style:normal;font-size:13px}
+.dayrow input[type=checkbox]{height:17px;width:17px;accent-color:var(--cyan);cursor:pointer}
+.dayrow button.daycheck{padding:0;width:17px;height:17px;background:transparent;border-radius:50%;border-color:#788b94;color:transparent;line-height:14px}
+.dayrow button.daycheck:hover{color:var(--cyan);border-color:var(--cyan)}
+.dayrow .row-title,.dayundo span{white-space:nowrap;text-align:left;text-overflow:ellipsis;overflow:hidden;flex:1;min-width:0;font-size:14px;padding:1px;background:transparent;border:0}
+.dayrow .row-title:hover{background:transparent;color:var(--cyan)}
+.dayrow .row-title small{display:block;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dayempty{display:grid;gap:7px;margin-top:20px;padding:26px 10px;border-top:1px solid var(--border);font-size:15px}
+.dayfoot,.dayundo{margin-top:8px;font-size:13px;color:var(--cyan)}
+.dayundo span{font-size:13px}
+.review-note .capture-scroll>input{display:block;width:100%;margin:18px 0 12px;padding:11px;font-size:16px;color:var(--text)}
+.review-note .capture-scroll textarea{height:40vh;min-height:170px;font-size:14px;line-height:1.85}
+.repeat-row{margin-top:15px;background:#121a1f77;padding:9px 10px;flex-wrap:wrap;border-radius:10px}
+.repeat-row input{width:63px}
+.repeat-row label{font-size:13px;color:var(--dim)}
+.repeat-row button{margin-left:auto;color:var(--cyan)}
+@media(max-width:1280px){.desk .daydesk{padding:18px;gap:18px;margin-bottom:14px}.daylist{padding-left:16px}.daytabs button{padding:6px 8px}.dayrow{gap:9px}.daystamp b{font-size:15px}.daylead form input{font-size:13px}}
+@media(max-width:1000px){.desk .daydesk{grid-template-columns:1fr}.daylist{padding:14px 0 0;border-top:1px solid var(--border);border-left:0}}
+.daydesk .daytabs button[aria-pressed=true],.review-note .daytabs button[aria-pressed=true]{color:#9ceccd;background:#21443e;border-color:#72d6b34a}
+.daytabs .digest-start{margin-left:auto;color:#d7c6ff;background:#39324d}
+.digest-tip{padding:14px 18px;background:#221f31;border-radius:12px}
+.digest-tip p{white-space:pre-wrap;user-select:text;margin:8px 0 11px;color:var(--text)}
+.aide .aide-review .aide-commit{position:sticky;bottom:10px;z-index:1;box-shadow:0 0 12px #10141888}
+.aide .aide-review .aide-commit:disabled{opacity:1;background:#28343a;color:#9cabb3}
+

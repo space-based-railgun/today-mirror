@@ -3,13 +3,22 @@ import { useEffect, useState } from 'react'
 import { AppProvider, useApp } from './state'
 import { TopBar, type ViewKey } from './components/TopBar'
 import { Wizard } from './pages/Wizard'
-import { Dashboard } from './pages/Dashboard'
+import { Dashboard, ToolsPage } from './pages/Dashboard'
+import { EnergyPanel } from './components/EnergyPanel'
 import { ReportPage } from './pages/ReportPage'
 import { SettingsPage } from './pages/SettingsPage'
+import type { DeskRequest } from '../../../shared/brief'
+import { MemoPage } from './pages/MemoPage'
+import { AssistantPage } from './pages/AssistantPage'
 
 function Shell() {
   const { snap, refresh } = useApp()
   const [view, setView] = useState<ViewKey>('dashboard')
+  const [openTasks,setOpenTasks]=useState(false)
+  const [target,setTarget]=useState<string>()
+  const [request,requestPlan]=useState<{id:string;title:string}|DeskRequest>()
+  const [reportDay,pickDay]=useState<string>()
+  const navigate=(v:ViewKey)=>{pickDay(undefined);setOpenTasks(false);setTarget(undefined);setView(v)}
 
   useEffect(() => {
     document.body.classList.toggle('hc', !!snap?.config.highContrast)
@@ -30,10 +39,14 @@ function Shell() {
 
   return (
     <div className="app-shell">
-      <TopBar snap={snap} view={view} onView={setView} />
+      <TopBar snap={snap} view={view} onView={navigate} />
       <main className="view-area">
-        {view === 'dashboard' && <Dashboard goSettings={() => setView('settings')} />}
-        {view === 'report' && <ReportPage />}
+        <MemoPage visible={view==='memo'} target={target} plan={(id,title)=>{requestPlan({id,title});navigate('assistant')}} openTasks={()=>{setOpenTasks(true);setView('dashboard')}}/>
+        <AssistantPage report={day=>{navigate('report');pickDay(day)}} visible={view==='assistant'} request={request} read={id=>{setTarget(id);setView('memo')}}/>
+        {view === 'dashboard' && <Dashboard plan={r=>{requestPlan(r);navigate('assistant')}} read={id=>{setTarget(id);setView('memo')}} go={navigate} startTasks={openTasks}/>}
+        {view === 'energy' && <EnergyPanel go={setView} />}
+        {(view === 'inbox' || view === 'explore' || view === 'control') && <ToolsPage key={view} view={view} go={navigate} tasks={()=>{setOpenTasks(true);setView('dashboard')}}/>}
+        {view === 'report' && <ReportPage initialDay={reportDay}/>}
         {view === 'settings' && <SettingsPage />}
       </main>
     </div>

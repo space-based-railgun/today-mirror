@@ -5,13 +5,16 @@ import { app, BrowserWindow } from 'electron'
 import type { HighlightSet, HotspotItem, ReportData, ReportSection, SourceType } from '../../../shared/types'
 import { CATEGORY_META, CATEGORY_ORDER, type CategoryKey } from '../../../shared/types'
 import { computeHighlights } from './highlights'
-import { getRawEventsRange, getSummaryRows, getHotspots, saveReport, hasReport, getProfile, listTasks, getPlan } from './store'
+import { getRawEventsRange, getSummaryRows, getHotspots, saveReport, hasReport, getReport, getPlan, aggregateEnergy } from './store'
 import { updateProfileDay, currentProfile } from './profile'
 import { tasksFor, seedNextDayTasks } from './tasks'
 import { buildPlan } from './plan'
 import { aiDailyInsight, parseInsight, prettyAppName } from './ai'
 import { getConfig, todayStr } from './config'
+import { readIntelBrief, type IntelBrief } from './intel'
 import { dayBounds } from './time'
+import { comparisonLines, usageReport } from './usage'
+import { appDiff, change, duration, usageAppName } from '../../../shared/usage'
 import { audit } from './audit'
 
 function fmtMin(min: number): string {
@@ -55,10 +58,16 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
         object: (s.meta?.url as string) ?? '',
         action: s.action,
         summary: s.summary,
+        idle: s.meta?.focusIdle === 1,
         sensitive: s.sensitive,
         meta: s.meta
       }))
+  if ((!rows.length || (!rawRows.length && rows.some(r=>r.source==='app' && r.action==='focus' &&
+      r.meta?.focusIdle == null))) && hasReport(day)) throw new Error('完整记录已清理，已保留原日报')
   const h = computeHighlights(rows)
+  const usage = usageReport(day, 'day')
+  h.topApps = usage.total.apps.slice(0,8)
+  h.focusSegments = usage.slots[0].current?.segments ?? []
   updateProfileDay(day)
   const profile = currentProfile()
   const hotspots = getHotspots(day, 'external')
@@ -67,7 +76,7 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
   const parts: string[] = []
   const topApp = h.topApps[0]
   const doneList = tasksFor(day).filter((t) => t.status === 'done')
-  if (topApp) parts.push(`你把最多的时间给了 ${prettyAppName(topApp.app)}（${fmtMin(topApp.minutes)}）`)
+  if (topApp) parts.push(`你把最多的时间给了 ${usageAppName(topApp.app)}（${fmtMin(topApp.minutes)}）`)
   const focus = h.focusSegments[0]
   if (focus) parts.push(`最长一次连续专注 ${focus.minutes} 分钟（${hhmm(focus.start)}–${hhmm(focus.end)}），这份投入很扎实`)
   const topic = h.topics[0]
@@ -145,12 +154,12 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
   let knowText = '画像积累中：需要更多天的摘要数据。'
   if (profile) {
     const pd = profile.days.find((d) => d.date === day)
-    const prevDays = profile.days.filter((d) => d.date !== day)
+    const prevDays = profile.days.filter((d) => d.date < day && d.activityVersion === 1)
     const lines: string[] = []
     if (pd) {
       const avgActive = prevDays.length ? Math.round(prevDays.reduce((s, d) => s + d.activeMinutes, 0) / prevDays.length) : null
       lines.push(
-        `今日活跃约 ${fmtMin(pd.activeMinutes)}${avgActive ? `（近 ${prevDays.length} 天平均 ${fmtMin(avgActive)}）` : ''}，高峰时段 ${pd.peakHour}:00 前后。`
+        `当日活跃约 ${fmtMin(usage.recorded ? usage.total.active : pd.activeMinutes)}${avgActive ? `（此前 ${prevDays.length} 天平均 ${fmtMin(avgActive)}）` : ''}，高峰时段 ${pd.peakHour}:00 前后。`
       )
       if (h.focusSegments.length) {
         lines.push(`专注时段集中在 ${h.focusSegments.map((f) => `${hhmm(f.start)}–${hhmm(f.end)} ${f.app}`).join('；')}。`)
@@ -192,9 +201,9 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
       knowRule: knowText.slice(0, 200),
       topApps: h.topApps.slice(0, 4).map((a) => `${prettyAppName(a.app)} ${fmtMin(a.minutes)}`).join('、'),
       topics: h.topics.slice(0, 4).map((t) => `${t.topic}×${t.count}`).join('、'),
-      focusMin: h.focusSegments.reduce((s, f) => s + f.minutes, 0),
-      activeMin: h.topApps.reduce((s, a) => s + a.minutes, 0),
-      switchCount: h.switchCount,
+      focusMin: usage.total.focus,
+      activeMin: usage.total.active,
+      switchCount: usage.total.switches,
       errorCount: h.errorCount,
       hotFiles: h.hotFiles.slice(0, 3).map((f) => `${shortNameOf(f.name)} 改${f.count}次`).join('、'),
       domains: h.topDomains.slice(0, 3).map((d) => `${d.domain} ${d.count}次`).join('、'),
@@ -224,7 +233,7 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
       sub: `${it.summary}${it.heat ? `（热度 ${formatHeat(it.heat)}）` : ''}`,
       ts: it.fetchedAt
     })),
-    text: hotspots ? undefined : '今日外部热点尚未抓取（可在驾驶舱手动刷新）。'
+    text: hotspots ? undefined : '今日外部热点尚未抓取（可在「资讯与搜索」手动刷新）。'
   }
 
   // ---- 数据来源与隐私说明 ----
@@ -276,31 +285,117 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
       : `完成 ${zyDone.length}/${zyTasks.length} 项${zyMinutes > 0 ? `，有效证据合计 ${zyMinutes} 分钟` : ''}；证据由本机回环读取，不改变学伴积分。`
   }
 
+  // ---- 能耗（轻能管家内核）----
+  // 只有当天真有采样时才出这一段，缺采样不留空标题
+  const energySection = (d: string): ReportSection[] => {
+    let agg: ReturnType<typeof aggregateEnergy>
+    try {
+      agg = aggregateEnergy(d, null)
+    } catch {
+      return []
+    }
+    if (!agg.samples || !agg.peakW) return []
+    const items: ReportSection['items'] = [
+      { label: '今日累计耗电', value: `${agg.whTotal.toFixed(2)} Wh` },
+      { label: '平均 / 峰值功率', value: `${agg.avgW.toFixed(1)} / ${agg.peakW.toFixed(1)} W` },
+      ...agg.topApps.map((a) => ({ label: `耗电应用：${a.name}`, value: `${a.wh.toFixed(2)} Wh` }))
+    ]
+    return [
+      {
+        key: 'energy',
+        title: '能耗与功率',
+        type: 'list',
+        items,
+        text: '轻能管家优先使用电池放电实测，其他时段可能含估算。应用能耗按 CPU 用量分摊。无有效读数的时段不累计。'
+      }
+    ]
+  }
+
+  // ---- 电脑状态（系统情报站）----
+  // 和能耗共用「系统观测」开关：关着就不拉 Python、不留空标题
+  const intelSection = async (): Promise<ReportSection[]> => {
+    if (!getConfig().energy?.enabled) return []
+    let brief: IntelBrief | null = null
+    try {
+      brief = await readIntelBrief({ days: 7 })
+    } catch {
+      return []
+    }
+    if (!brief) return []
+    const items: NonNullable<ReportSection['items']> = []
+    items.push({
+      label: '上次系统体检',
+      value: brief.collectedAt ? brief.collectedAt.replace('T', ' ') : '还没采集过'
+    })
+    const bad = brief.findings.filter((f) => f.severity === 'danger' || f.severity === 'warn')
+    for (const f of (bad.length ? bad : brief.findings).slice(0, 5)) {
+      items.push({
+        label: f.title,
+        value: f.severity === 'danger' ? '需处理' : f.severity === 'warn' ? '注意' : '说明'
+      })
+    }
+    if (brief.battery?.healthPct !== undefined) {
+      items.push({
+        label: '电池',
+        value: `${brief.battery.healthPct}% 健康${brief.battery.cycles !== undefined ? ` · 循环 ${brief.battery.cycles} 次` : ''}`
+      })
+    }
+    const tight = brief.volumes
+      .filter((v) => v.freePct !== undefined)
+      .sort((a, b) => (a.freePct ?? 0) - (b.freePct ?? 0))[0]
+    if (tight) {
+      items.push({
+        label: `${tight.letter ?? '?'}: 剩余空间`,
+        value: `${tight.freeGb ?? '?'} GB（${tight.freePct ?? '?'}% 空）`
+      })
+    }
+    if (brief.counts.wardenFired > 0) {
+      items.push({ label: '守夜提醒（近 7 天）', value: `${brief.counts.wardenFired} 次越界` })
+    }
+    return [
+      {
+        key: 'intel',
+        title: '电脑状态',
+        type: 'list',
+        items,
+        text: `系统情报站只读采集：${brief.counts.danger} 项需处理、${brief.counts.warn} 项注意。`
+          + '蓝屏、磁盘错误、电池衰减、守夜越界都来自 Windows 自己的记录，不含任何个人文件内容，也不外传。'
+      }
+    ]
+  }
+
   const sections: ReportSection[] = [
-    { key: 'top', title: '重点事项 Top 5', type: 'list', items: top5 },
-    { key: 'timeline', title: '活动时间线', type: 'timeline', items: timelineItems },
+    { key: 'comparison', title: '与前一天对比', type: 'list', items: comparisonLines(usage).map(label => ({ label })) },
+    { key: 'top', title: '重点事项 Top 5', type: 'list', items: top5 },    { key: 'timeline', title: '活动时间线', type: 'timeline', items: timelineItems },
     { key: 'sources', title: '分来源摘要', type: 'kv', items: kvItems },
     {
       key: 'usage',
       title: '电脑使用热点',
       type: 'list',
       items: [
-        ...h.topApps.slice(0, 5).map((a) => ({ label: `高频应用：${a.app}`, value: fmtMin(a.minutes) })),
+        ...usage.total.apps.slice(0, 5).map((a) => ({ label: `高频应用：${a.app}`, value: fmtMin(a.minutes), sub: appDiff(usage, a.app) })),
         ...h.hotFiles.slice(0, 3).map((f) => ({ label: `反复修改：${f.name}`, value: `${f.count} 次` })),
-        { label: '应用切换', value: `${h.switchCount} 次` },
+        { label: '应用切换', value: usage.recorded ? `${usage.total.switches} 次` : '暂无记录' },
         { label: '系统异常', value: `${h.errorCount} 条` }
       ]
     },
+    ...energySection(day),
+    ...(await intelSection()),
     { key: 'know', title: '对主人的认识', type: 'text', text: knowText },
     { key: 'tips', title: '提示与建议', type: 'list', items: tipItems },
-    { key: 'tasks', title: '工作任务', type: 'list', items: taskItems, text: taskItems.length === 0 ? '今天没有未完成的任务记录（可在驾驶舱「任务」页签手动添加或从活动提炼）。' : undefined },
+    { key: 'tasks', title: '工作任务', type: 'list', items: taskItems, text: taskItems.length === 0 ? '今天没有未完成的任务记录（可在今日概览的「任务」页签手动添加或从活动提炼）。' : undefined },
     studySection,
-    { key: 'plan', title: `明日计划（${nextDay}）`, type: 'list', items: planItems, text: '按你的活跃节奏推断分配，非强制日程；可在驾驶舱「计划」页签重新生成。' },
+    { key: 'plan', title: `明日计划（${nextDay}）`, type: 'list', items: planItems, text: '按你的活跃节奏推断分配，非强制日程；可在今日概览的「计划」页签重新生成。' },
     hotspotSection,
     { key: 'privacy', title: '数据来源与隐私说明', type: 'text', text: privacyText }
   ]
 
   const report: ReportData = { day, createdAt: Date.now(), oneLiner, sections, md: '' }
+  const measured = usage.slots[0].current
+  if (measured && !measured.legacy) {
+    const {active,focus,switches,hours,apps} = measured
+    report.usageSnapshot = {version:1, day:{active,focus,switches,hours,apps}, tasks:usage.tasks}
+  }
   report.md = renderMd(report)
   saveReport(report)
   audit('report:generate', { day, events: rows.length })
@@ -398,7 +493,7 @@ export async function exportReportMd(day: string, md: string): Promise<string> {
   return file
 }
 
-export async function exportReportPdf(day: string, md: string): Promise<string> {
+export async function exportReportPdf(day: string, md: string, weekly = false): Promise<string> {
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
     body{font-family:"Microsoft YaHei","Segoe UI",sans-serif;padding:42px;color:#1a2233;line-height:1.7}
     h1{font-size:22px;color:#0f2b4d}h2{font-size:16px;color:#12406b;border-bottom:1px solid #d9e2ef;padding-bottom:4px;margin-top:22px}
@@ -409,7 +504,7 @@ export async function exportReportPdf(day: string, md: string): Promise<string> 
   try {
     await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
     const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: 'A4' })
-    const file = path.join(exportDir(), `今日镜日报-${day}.pdf`)
+    const file = path.join(exportDir(), `今日镜${weekly ? '周报' : '日报'}-${day}.pdf`)
     fs.writeFileSync(file, pdf)
     audit('report:export', { day, format: 'pdf', file })
     return file
@@ -422,40 +517,22 @@ export function reportExists(day: string): boolean {
   return hasReport(day)
 }
 
-// ---------- 周报：汇总近 7 天画像与任务，导出 Markdown ----------
-
-export async function generateWeeklyReport(): Promise<{ file: string; lines: string[] }> {
-  const profile = currentProfile()
-  const days = (profile?.days ?? []).slice(-7)
-  if (days.length === 0) throw new Error('画像数据不足 1 天')
-
-  const totalActive = days.reduce((s, d) => s + d.activeMinutes, 0)
-  const totalFocus = days.reduce((s, d) => s + d.focusMinutes, 0)
-  const totalSwitch = days.reduce((s, d) => s + d.switchCount, 0)
-  const appAgg = new Map<string, number>()
+// 周一至周日，未结束的周只比较截至当前时刻的对应日期。
+export async function generateWeeklyReport(day = todayStr(), format: 'md' | 'pdf' = 'md'): Promise<{ file: string; lines: string[] }> {
+  const r = usageReport(day, 'week')
+  if (!r.recorded && !r.tasks.total && !r.energy) throw new Error('该周还没有活动、任务或能耗记录')
+  const weekStart = r.start
+  const { active: totalActive, focus: totalFocus, switches: totalSwitch } = r.total
+  const topApps = r.total.apps.slice(0, 5).map(a => [usageAppName(a.app), a.minutes] as const)
   const topicAgg = new Map<string, number>()
-  for (const d of days) {
-    for (const a of d.topApps) appAgg.set(a.app, (appAgg.get(a.app) ?? 0) + a.minutes)
+  for (const d of currentProfile()?.days ?? []) {
+    if (d.date < r.start || d.date > r.until) continue
     for (const t of d.topTopics) topicAgg.set(t.topic, (topicAgg.get(t.topic) ?? 0) + t.count)
   }
-  const topApps = [...appAgg.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5)
-  const topTopics = [...topicAgg.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5)
-
-  let done = 0
-  let totalTasks = 0
-  for (const d of days) {
-    for (const t of listTasks(d.date, true)) {
-      if (t.status === 'dismissed') continue
-      totalTasks++
-      if (t.status === 'done') done++
-    }
-  }
-
-  const weekStart = days[0].date
-
+  const topTopics = [...topicAgg].sort((a,b) => b[1] - a[1]).slice(0,5)
   // 本周观察（可选本地模型；失败静默回退）
   let aiObs = ''
-  try {
+  if (!r.total.legacy) try {
     const raw = await aiDailyInsight({
       day: `本周（${weekStart} 起）`,
       oneLinerRule: `活跃 ${fmtMin(totalActive)}、专注 ${fmtMin(totalFocus)}、切换 ${totalSwitch} 次`,
@@ -471,41 +548,32 @@ export async function generateWeeklyReport(): Promise<{ file: string; lines: str
     if (parsed) aiObs = parsed.knowText.replace('（由本地模型生成·基于脱敏摘要推断）', '（本地模型·基于脱敏摘要推断）').trim()
   } catch { /* 回退 */ }
 
+
+  const lines = comparisonLines(r)
   const md = [
-    `# 今日镜周报 · ${weekStart} 起`,
-    '',
-    `> 近 ${days.length} 天：活跃 ${fmtMin(totalActive)} · 专注 ${fmtMin(totalFocus)} · 应用切换 ${totalSwitch} 次`,
-    '',
-    '## 每日节奏',
-    '',
-    ...days.map((d) => `- ${d.date}：活跃 ${fmtMin(d.activeMinutes)} · 专注 ${fmtMin(d.focusMinutes)} · 高峰 ${d.peakHour}:00`),
-    '',
-    '## 应用 Top 5',
-    '',
-    ...topApps.map(([a, m], i) => `${i + 1}. ${a} — ${fmtMin(m)}`),
-    '',
-    '## 主题 Top 5',
-    '',
-    ...(topTopics.length ? topTopics.map(([t, c], i) => `${i + 1}. ${t} — ${c} 次`) : ['（无浏览主题数据）']),
-    '',
-    ...(aiObs ? ['## 本周观察（本地模型）', '', aiObs, ''] : []),
-    '',
-    `## 任务完成率`,
-    '',
-    totalTasks > 0 ? `- 完成 ${done}/${totalTasks}（${Math.round((done / totalTasks) * 100)}%）` : '- 本周无任务记录',
-    '',
-    '---',
-    `生成时间：${new Date().toLocaleString('zh-CN')} · 今日镜（本机处理，不上传云端）`
+    '# 今日镜周报 · ' + r.start + ' 至 ' + r.end,
+    '', '> ' + lines[0], '', '## 与上周同期对比', '',
+    ...lines.slice(1).map(line => '- ' + line),
+    ...(r.insights.length ? ['', '## 本周回顾', '', ...r.insights.map(line => '- ' + line)] : []),
+    '', '## 每日节奏', '',
+    ...r.slots.map(({date, current, prior}) => {
+      const prefix = '- ' + date + '  '
+      if (!current) return prefix + (date > r.until ? '尚未到来' : '无记录')
+      const diff = prior && !!current.legacy === !!prior.legacy ? ' · 比上周同日' + change(current.active, prior.active) : ''
+      if (current.legacy) return prefix + '旧档案估算活跃 ' + duration(current.active) +
+        (current.focus ? ' · 已知专注 ' + duration(current.focus) : '') + diff
+      return prefix + '活跃 ' + duration(current.active) + ' · 专注 ' + duration(current.focus) + diff
+    }),
+    '', '## 常用应用', '',
+    ...r.total.apps.slice(0, 5).map(a => '- ' + usageAppName(a.app) + ' · ' + duration(a.minutes) + ' · ' + appDiff(r, a.app)),
+    ...(!topApps.length ? ['无应用用时记录'] : []),
+    ...(topTopics.length ? ['', '## 浏览主题', '', ...topTopics.map(([topic,n]) => '- ' + topic + ' · ' + n + ' 次')] : []),
+    ...(aiObs ? ['', '## 本周观察（本地模型）', '', aiObs] : []),
+    '', '---', '专注按同一应用连续使用至少 25 分钟统计。缺少记录的日期不计入均值和差值。',
+    '生成于 ' + new Date().toLocaleString('zh-CN') + ' · 今日镜'
   ].join('\n')
-
-  const file = path.join(exportDir(), `今日镜周报-${weekStart}.md`)
-  fs.writeFileSync(file, md, 'utf8')
-  audit('weekly:generate', { file, days: days.length })
-
-  const lines = [
-    `近 ${days.length} 天活跃 ${fmtMin(totalActive)}（日均 ${fmtMin(Math.round(totalActive / days.length))}）`,
-    `专注合计 ${fmtMin(totalFocus)} · 切换 ${totalSwitch} 次`,
-    totalTasks > 0 ? `任务完成 ${done}/${totalTasks}` : '本周无任务记录'
-  ]
-  return { file, lines }
+  const file = format === 'pdf' ? await exportReportPdf(weekStart, md, true) : path.join(exportDir(), '今日镜周报-' + weekStart + '.md')
+  if (format === 'md') fs.writeFileSync(file, md, 'utf8')
+  audit('weekly:generate', {file, days: r.recorded})
+  return { file, lines: lines.slice(0,4) }
 }

@@ -1,67 +1,6 @@
-// 右栏面板：主人画像 / 本机热点 / 外部热点
 import { useEffect, useState } from 'react'
-import type { HighlightSet, HotspotSnapshot, ProfileData } from '../../../../shared/types'
+import type { HotspotSnapshot } from '../../../../shared/types'
 import { api } from '../api'
-import { prettyApp } from '../stats'
-
-export function ProfilePanel({ profile, highlights }: { profile: ProfileData | null; highlights: HighlightSet | null }) {
-  const max = Math.max(1, ...(highlights?.activeHistogram ?? [1]))
-  return (
-    <div className="glass hud">
-      <div className="card-title"><span className="bar" />主人画像</div>
-      {highlights && (
-        <>
-          <div style={{ fontSize: 11, color: 'var(--faint)' }}>今日活跃分布（24h）</div>
-          <div className="spark">
-            {highlights.activeHistogram.map((v, i) => (
-              <span className="sbar" key={i} style={{ height: `${Math.max(6, (v / max) * 100)}%`, opacity: v > 0 ? 1 : 0.25 }} title={`${i}:00 · ${Math.round(v / 60)} 分钟`} />
-            ))}
-          </div>
-        </>
-      )}
-      {profile ? (
-        <div style={{ marginTop: 8 }}>
-          {profile.insights.slice(0, 5).map((s, i) => (
-            <div className="insight" key={i}>{s}</div>
-          ))}
-          <div style={{ fontSize: 10, color: 'var(--faint)', marginTop: 8 }}>基于本机脱敏摘要推断 · 可在设置中重置</div>
-        </div>
-      ) : (
-        <div className="empty-hint">画像将在积累 1 天摘要后生成。</div>
-      )}
-    </div>
-  )
-}
-
-export function LocalHotspotPanel({ highlights }: { highlights: HighlightSet | null }) {
-  if (!highlights) return null
-  const maxMin = Math.max(1, ...highlights.topApps.map((a) => a.minutes))
-  return (
-    <div className="glass hud">
-      <div className="card-title"><span className="bar" />电脑使用热点</div>
-      {highlights.topApps.length === 0 && <div className="empty-hint">暂无应用时长数据。</div>}
-      {highlights.topApps.slice(0, 5).map((a) => (
-        <div className="bar-row" key={a.app} title={`${prettyApp(a.app)} 今日约 ${a.minutes} 分钟`}>
-          <span className="bl">{prettyApp(a.app)}</span>
-          <div className="btrack"><div className="bfill" style={{ width: `${(a.minutes / maxMin) * 100}%` }} /></div>
-          <span className="bv">{a.minutes >= 60 ? `${Math.floor(a.minutes / 60)}时${a.minutes % 60 ? `${a.minutes % 60}分` : ''}` : `${a.minutes}分`}</span>
-        </div>
-      ))}
-      {highlights.hotFiles.slice(0, 3).map((f) => (
-        <div className="bar-row" key={f.name}>
-          <span className="bl" title={f.name}>📄 {f.name.split('/').pop()}</span>
-          <div className="btrack"><div className="bfill" style={{ width: `${Math.min(100, f.count * 20)}%` }} /></div>
-          <span className="bv">×{f.count}</span>
-        </div>
-      ))}
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
-        <span className="chip" title="今天从应用 A 切到应用 B 的总次数">切换 {highlights.switchCount} 次</span>
-        <span className={`chip ${highlights.errorCount > 0 ? 'warn' : ''}`} title="系统/应用日志中的错误与警告条数">系统异常 {highlights.errorCount} 条</span>
-        <span className={`chip ${highlights.sensitiveCount > 0 ? 'bad' : ''}`} title="剪贴板/屏幕敏感模式次数（已自动脱敏）">敏感 {highlights.sensitiveCount} 次</span>
-      </div>
-    </div>
-  )
-}
 
 const KIND_TABS = [
   { key: 'politics', label: '时政' },

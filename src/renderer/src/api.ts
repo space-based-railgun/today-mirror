@@ -6,16 +6,26 @@ import type {
   ProfileData,
   HotspotSnapshot,
   ReportData,
+  UsageReport,
+  UsagePeriod,
   ReminderItem,
   ChatParseResult,
   TaskItem,
+  Memo,
+  AgendaDraft, AssistantReply,
+  MemoScan,
+  MemoSource,
   PlanData,
   SearchSnapshot,
   CategoryKey,
-  AuthLevel
+  AuthLevel,
+  PowerSample,
+  EnergyToday
 } from '../../../shared/types'
 
+import type { RequestKey,WorkspaceCommands } from '../../../shared/workspace'
 export const api = {
+  workspace:<K extends RequestKey>(key:K,input:WorkspaceCommands[K][0])=>window.today.workspace(key,input) as Promise<WorkspaceCommands[K][1]>,
   getState: () => window.today.getState() as Promise<AppSnapshot>,
   setMaster: (on: boolean) => window.today.setMaster(on) as Promise<AppSnapshot>,
   setCategory: (key: CategoryKey, patch: { enabled?: boolean; auth?: AuthLevel }) =>
@@ -26,13 +36,15 @@ export const api = {
   setGeneral: (patch: Record<string, unknown>) => window.today.setGeneral(patch) as Promise<AppSnapshot>,
   petTestBubble: () => window.today.petTestBubble() as Promise<boolean>,
 
-  getTimeline: () => window.today.getTimeline() as Promise<UnifiedEvent[]>,
+  getTimeline: (hour?:number) => window.today.getTimeline(hour) as Promise<UnifiedEvent[]>,
   getHighlights: () => window.today.getHighlights() as Promise<HighlightSet>,
   getProfile: () => window.today.getProfile() as Promise<ProfileData | null>,
   getExternalHotspots: (force?: boolean) => window.today.getExternalHotspots(force) as Promise<HotspotSnapshot>,
 
   generateReport: (day?: string) => window.today.generateReport(day) as Promise<ReportData>,
   getReport: (day?: string) => window.today.getReport(day) as Promise<ReportData | null>,
+  usageReport: (day: string, mode: UsagePeriod) => window.today.usageReport(day, mode) as Promise<UsageReport>,
+  exportWeek: (day: string, format: 'md' | 'pdf') => window.today.exportWeek(day, format) as Promise<string>,
   exportReport: (day: string, format: 'md' | 'pdf') => window.today.exportReport(day, format) as Promise<string>,
   aiStatus: () => window.today.aiStatus() as Promise<{ ok: boolean; models: string[]; error?: string }>,
 
@@ -42,6 +54,17 @@ export const api = {
   clearSummaries: () => window.today.clearSummaries() as Promise<boolean>,
 
   parseChat: (filePath: string) => window.today.parseChat(filePath) as Promise<ChatParseResult>,
+
+  memosList: () => window.today.memosList() as Promise<Memo[]>,
+  agenda: () => window.today.agenda() as Promise<TaskItem[]>,
+  consult: (mode:'plan'|'recall',q:string,id?:string) => window.today.consult(mode,q,id) as Promise<AssistantReply>,
+  schedule: (drafts:AgendaDraft[]) => window.today.schedule(drafts) as Promise<number[]>,
+  snooze: (id:number) => window.today.snooze(id) as Promise<boolean>,
+  onMemoIncoming: (cb:()=>void) => window.today.onMemoIncoming(cb),
+  memoScan: (source:MemoSource, text='', auto=false) => window.today.memoScan(source,text,auto) as Promise<MemoScan>,
+  memoStart: () => window.today.memoStart() as Promise<boolean>,
+  memosSave: (memo: Memo, immediate = false) => window.today.memosSave(memo, immediate) as Promise<void>,
+  memosDelete: (id: string) => window.today.memosDelete(id) as Promise<boolean>,
 
   // 任务 / 计划 / 搜索
   tasksList: (day?: string) => window.today.tasksList(day) as Promise<TaskItem[]>,
@@ -73,5 +96,10 @@ export const api = {
 
   onEvents: (cb: (events: UnifiedEvent[]) => void) => window.today.onEvents(cb as (e: unknown[]) => void),
   onState: (cb: (state: AppSnapshot) => void) => window.today.onState(cb as (s: unknown) => void),
-  onReminders: (cb: (r: ReminderItem) => void) => window.today.onReminders(cb as (r: unknown) => void)
+  onReminders: (cb: (r: ReminderItem) => void) => window.today.onReminders(cb as (r: unknown) => void),
+
+  // 能耗
+  energyNow: () => window.today.energyNow() as Promise<PowerSample | null>,
+  energyToday: () => window.today.energyToday() as Promise<EnergyToday>,
+  onEnergy: (cb: (s: PowerSample) => void) => window.today.onEnergy(cb as unknown as (e: unknown) => void)
 }

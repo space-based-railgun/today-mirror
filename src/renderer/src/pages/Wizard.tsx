@@ -114,7 +114,7 @@ export function Wizard({ onDone }: { onDone: () => void }) {
               总开关当前处于关闭状态。开启后，已授权的分类才会真正开始采集；托盘指示灯随时显示状态。
             </div>
             <div className="wiz-actions">
-              <button onClick={() => void finish(false)}>先不开启，进入驾驶舱</button>
+              <button onClick={() => void finish(false)}>先不开启，进入今日概览</button>
               <span className="spacer" />
               <button className="primary" onClick={() => void finish(true)}>开启总开关，开始今日记录 →</button>
             </div>

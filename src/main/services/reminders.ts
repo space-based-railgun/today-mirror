@@ -58,7 +58,7 @@ class ReminderService {
   observe(events: UnifiedEvent[]): void {
     const now = Date.now()
     for (const e of events) {
-      if (e.source === 'app') {
+      if (e.source === 'app' && !e.idle) {
         this.appVisits.push({ ts: e.ts, app: e.app })
         if (this.appVisits.length > 500) this.appVisits.splice(0, this.appVisits.length - 500)
       }
@@ -155,11 +155,11 @@ class ReminderService {
   push(r: Omit<ReminderItem, 'id' | 'ts'>): boolean {
     const now = Date.now()
     // 桌宠气泡：独立于应用内卡片去重（气泡按 petBridge 自己的类型冷却），不受免打扰限制
-    petNotify({ kind: r.kind, title: r.title, body: r.solutions?.[0] ?? r.body })
+    if(!r.taskId||!isDndNow())petNotify({ kind: r.kind, title: r.title, body: r.solutions?.[0] ?? r.body })
     if ((this.cooldownUntil[r.kind] ?? 0) > now) return false
     // 当日同类同标题去重（跨重启也生效）
     const [dayStart] = dayBounds(todayStr())
-    if (hasReminderToday(r.kind, r.title, dayStart)) {
+    if (!r.taskId && hasReminderToday(r.kind, r.title, dayStart)) {
       this.cooldownUntil[r.kind] = now + COOLDOWN_MIN[r.kind] * 60_000
       return false
     }
@@ -170,7 +170,7 @@ class ReminderService {
     if (!isDndNow()) {
       try {
         if (Notification.isSupported()) {
-          const n = new Notification({ title: `今日镜 · ${item.title}`, body: item.solutions?.[0] ?? item.body, silent: true })
+          const n = new Notification({ title: `今日镜 · ${item.title}`, body: item.taskId ? item.body : item.solutions?.[0] ?? item.body, silent: true })
           n.on('click', () => this.notifier({ ...item }, 'click'))
           n.show()
         }

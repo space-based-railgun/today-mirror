@@ -60,7 +60,8 @@ export class ScreenOcrSensor {
     if (this._running) return
     this._running = true
     this.tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'today-mirror-ocr-'))
-    const tick = () => this.runOnce()
+    const session = this.tmpDir
+    const tick = () => { if (this.tmpDir === session) this.runOnce() }
     this.timer = setInterval(tick, Math.max(5, getConfig().ocrIntervalMin) * 60_000)
     setTimeout(tick, 5000) // 启动后首采
   }
@@ -76,6 +77,7 @@ export class ScreenOcrSensor {
 
   private runOnce(): void {
     if (!this._running) return
+    const session = this.tmpDir
     const fg = this.getForeground()
     if (fg) {
       if (isAppExcluded(fg.proc) || isTitleExcluded(fg.title)) return
@@ -86,13 +88,14 @@ export class ScreenOcrSensor {
     desktopCapturer
       .getSources({ types: ['screen'], thumbnailSize: { width, height } })
       .then(async (sources) => {
-        if (!this._running || sources.length === 0) return
+        if (!this._running || session !== this.tmpDir || sources.length === 0) return
         const png = sources[0].thumbnail.toPNG()
         const imgPath = path.join(this.tmpDir, `ocr-${Date.now()}.png`)
         try {
           fs.writeFileSync(imgPath, png)
           const script = OCR_SCRIPT_TEMPLATE.replace('__IMGPATH__', imgPath.replace(/'/g, "''"))
           const out = await runPowerShell(script, 40000)
+          if (!this._running || session !== this.tmpDir) return
           let text = ''
           let ok = false
           try {

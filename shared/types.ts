@@ -66,12 +66,24 @@ export interface AppConfig {
   exportDir?: string
   chatExportPath?: string
   highContrast: boolean
-  /** 可选本地模型（Ollama）：仅用于日报总结增强，失败自动回退规则版 */
+  /** 可选本地模型（Ollama） */
   ai?: { enabled: boolean; model: string }
+  memoAutoBrowser?: boolean
+  memoAutoTasks?: boolean
   /** 桌宠联动（鲸语 Live2D 桥接）：提醒上气泡、状态驱动行为；dock=用户拖放的气泡位置（null=自动避让） */
   pet?: { enabled: boolean; dock?: { x: number; y: number } | null }
   /** 学习联动桥：仅向 127.0.0.1 的本机客户端提供已脱敏的活动片段 */
   bridge?: { enabled: boolean }
+  /** 内置轻能管家，只读采集功率和资源用量，默认关闭 */
+  energy?: {
+    enabled: boolean
+    /** 采样间隔秒，默认 5 */
+    intervalSec?: number
+    /** core.py 的绝对路径；空=自动发现 */
+    scriptPath?: string
+    /** python.exe 绝对路径；空=自动探测 */
+    pythonPath?: string
+  }
   /** 主人身份卡（用户自述）：注入 AI 提示词与计划生成的个性化上下文 */
   identity?: {
     nickname?: string
@@ -80,6 +92,66 @@ export interface AppConfig {
     schedule?: string
     notes?: string
   }
+}
+
+/** 同名进程组的资源统计 */
+export interface PowerAppRow {
+  instances?: number
+  pid: number
+  name: string
+  title?: string
+  cpuPct: number
+  memGb: number
+  powerW: number
+}
+
+/** 功率口径：整机实测 / CPU 封装实测 / 估算 */
+export type PowerScope = 'system' | 'cpu' | 'estimate' | 'none'
+
+/** 一帧能耗采样（5 秒一帧，落库前会精简） */
+export interface PowerSample {
+  ts: number
+  source: 'python' | 'native' | 'win32'
+  packageW?: number
+  sampleMs?: number
+  uptimeSec?: number
+  warnings?: string[]
+  cpuPct: number | null
+  cpuModel?: string
+  cores?: number
+  memUsedGb?: number
+  memTotalGb?: number
+  memPct?: number
+  powerW: number | null
+  powerScope: PowerScope
+  /** 人话口径，UI 直接展示 */
+  powerLabel: string
+  batteryPct?: number | null
+  plugged?: boolean | null
+  apps: PowerAppRow[]
+  /** 内核启动时的错误（如 EMI 不可用），供界面提示 */
+  notes?: string[]
+}
+
+/** 今日能耗聚合（驾驶舱卡片用） */
+export interface EnergyToday {
+  day: string
+  samples: number
+  /** 今日累计耗电 Wh（按功率对时间积分，超过 60 秒的空档不计） */
+  whTotal: number
+  avgW: number
+  peakW: number
+  /** 电池容量 Wh，未读到时为 null */
+  capacityWh: number | null
+  /** 今日累计 Wh 折合电池百分比 */
+  pctOfBattery: number | null
+  topApps: { name: string; wh: number; samples: number }[]
+  /** 近 2 小时功率曲线（每分钟一点） */
+  series: { ts: number; w: number }[]
+  latest: PowerSample | null
+  running: boolean
+  /** 未就绪原因（找不到 python / 未开启 / 内核报错） */
+  message?: string
 }
 
 export type PrivacyState = 'on' | 'paused' | 'off'
@@ -191,6 +263,7 @@ export interface BridgeTaskCompleteRequest {
 }
 
 export interface ReminderItem {
+  taskId?: number
   id: string
   ts: number
   kind: 'rest' | 'focus' | 'error' | 'privacy' | 'status' | 'digest' | 'task' | 'backup'
@@ -220,6 +293,7 @@ export interface HighlightSet {
 }
 
 export interface ProfileDay {
+  activityVersion?: 1
   date: string
   activeMinutes: number
   topApps: { app: string; minutes: number }[]
@@ -271,7 +345,37 @@ export interface ReportSection {
   items?: { label: string; value?: string; sub?: string; ts?: number }[]
 }
 
+export type UsagePeriod = 'day' | 'week'
+export interface UsageTotals {
+  legacy?: boolean
+  active: number
+  focus: number
+  switches: number
+  apps: { app: string; minutes: number }[]
+}
+export interface UsageDay extends UsageTotals {
+  hours: (number | null)[]
+  segments?: {app: string; start: number; end: number; minutes: number}[]
+}
+export interface UsageReport {
+  energy?: {days:number; wh:number; peakW:number}
+  archiveDates: string[]
+  mode: UsagePeriod
+  start: string
+  end: string
+  until: string
+  asOf: string
+  slots: { date: string; previous: string; current: UsageDay | null; prior: UsageDay | null }[]
+  total: UsageTotals
+  paired: { current: UsageTotals; prior: UsageTotals; count: number } | null
+  recorded: number
+  tasks: { done: number; total: number }
+  legacy: boolean
+  insights: string[]
+}
+
 export interface ReportData {
+  usageSnapshot?: {version: 1; day: UsageDay; tasks: {done: number; total: number}}
   day: string
   createdAt: number
   oneLiner: string
@@ -295,8 +399,36 @@ export interface ChatParseResult {
 
 export type TaskStatus = 'open' | 'done' | 'dismissed'
 export type TaskSource = 'auto' | 'manual' | 'zhiyuan'
+export type AgendaDraft = {
+  title:string; day:string; hm:string; minutes:number; lead:number
+  memoId?:string; id?:number; quote?:string; warning?:string
+}
+export type AssistantReply = {
+  text:string; ai:boolean; drafts:AgendaDraft[]
+  sources:{id:string;title:string;excerpt:string}[]
+}
+
+export interface Memo {
+  id: string
+  title: string
+  body: string
+  updatedAt: number
+  pinned: boolean
+  archived: boolean
+  capture?: { key: string; source: MemoSource|SourceType|'agent'; ts: number; category: string; ai: boolean; candidate?:boolean }
+}
+
+export type MemoSource = 'text' | 'browser' | 'clipboard'
+export interface MemoScan {
+  items: Memo[]
+  message: string
+  offline?: boolean
+}
 
 export interface TaskItem {
+  memoId?: string
+  advance?: number
+  snoozeAt?: number
   id: number
   day: string
   title: string
@@ -462,6 +594,8 @@ export const IPC = {
   getExternalHotspots: 'get:external-hotspots',
   generateReport: 'report:generate',
   getReport: 'report:get',
+  usageReport: 'report:usage',
+  exportWeek: 'report:export-week',
   exportReport: 'report:export',
   runCleanup: 'data:cleanup-now',
   deleteToday: 'data:delete-today',
@@ -470,6 +604,17 @@ export const IPC = {
   parseChat: 'chat:parse',
   chooseDir: 'dialog:choose-dir',
   dataMigrate: 'data:migrate',
+  memosList: 'memos:list',
+  agenda: 'assistant:agenda',
+  workspace: 'assistant:workspace',
+  memoIncoming: 'memos:incoming',
+  snooze: 'assistant:snooze',
+  schedule: 'assistant:schedule',
+  assistant: 'assistant:query',
+  memoScan: 'memos:scan',
+  memoStart: 'memos:start-model',
+  memosSave: 'memos:save',
+  memosDelete: 'memos:delete',
   tasksList: 'tasks:list',
   tasksAdd: 'tasks:add',
   tasksSetStatus: 'tasks:set-status',
@@ -486,6 +631,9 @@ export const IPC = {
   chatStop: 'chat:stop',
   getChats: 'chat:history',
   aiStatus: 'ai:status',
+  energyNow: 'energy:now',
+  energyToday: 'energy:today',
+  pushEnergy: 'push:energy',
   getAudit: 'audit:tail',
   getReminders: 'reminders:get',
   dismissReminder: 'reminders:dismiss',
@@ -522,6 +670,7 @@ export function defaultConfig(): AppConfig {
     ai: { enabled: false, model: '' },
     pet: { enabled: true },
     bridge: { enabled: false },
+    energy: { enabled: false, intervalSec: 5 },
     identity: {}
   }
 }
