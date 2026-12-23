@@ -45,7 +45,7 @@ function Shell() {
         <AssistantPage report={day=>{navigate('report');pickDay(day)}} visible={view==='assistant'} request={request} read={id=>{setTarget(id);setView('memo')}}/>
         {view === 'dashboard' && <Dashboard plan={r=>{requestPlan(r);navigate('assistant')}} read={id=>{setTarget(id);setView('memo')}} go={navigate} startTasks={openTasks}/>}
         {view === 'energy' && <EnergyPanel go={setView} />}
-        {(view === 'inbox' || view === 'explore' || view === 'control') && <ToolsPage key={view} view={view} go={navigate} tasks={()=>{setOpenTasks(true);setView('dashboard')}}/>}
+        {(view === 'inbox' || view === 'explore' || view === 'control') && <ToolsPage key={view} view={view} go={navigate} tasks={()=>{setOpenTasks(true);setView('dashboard')}} read={id=>{setTarget(id);setView('memo')}}/>}
         {view === 'report' && <ReportPage initialDay={reportDay}/>}
         {view === 'settings' && <SettingsPage />}
       </main>

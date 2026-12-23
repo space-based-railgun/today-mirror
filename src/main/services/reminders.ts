@@ -2,7 +2,7 @@
 // DND 时段抑制系统通知（应用内卡片仍显示）
 import { Notification } from 'electron'
 import { randomUUID } from 'node:crypto'
-import type { ReminderItem, UnifiedEvent } from '../../../shared/types'
+import type { ReminderItem, ReminderLevel, UnifiedEvent } from '../../../shared/types'
 import { insertReminder, listReminders, dismissReminder, hasReminderToday } from './store'
 import { isDndNow, getConfig, todayStr } from './config'
 import { dayBounds } from './time'
@@ -17,7 +17,21 @@ const COOLDOWN_MIN: Record<ReminderItem['kind'], number> = {
   status: 60,
   digest: 24 * 60,
   task: 0,
-  backup: 24 * 60
+  backup: 24 * 60,
+  memo: 0
+}
+
+/** 默认提示力度：任务到点、隐私、异常用醒目档；休息/状态/简报保持轻量 */
+const DEFAULT_LEVEL: Record<ReminderItem['kind'], ReminderLevel> = {
+  rest: 'normal',
+  focus: 'normal',
+  error: 'important',
+  privacy: 'urgent',
+  status: 'normal',
+  digest: 'normal',
+  task: 'urgent',
+  backup: 'important',
+  memo: 'important'
 }
 
 /** 常见 Windows 错误来源 → 对应解决办法 */
@@ -154,23 +168,31 @@ class ReminderService {
 
   push(r: Omit<ReminderItem, 'id' | 'ts'>): boolean {
     const now = Date.now()
+    const level: ReminderLevel = r.level ?? DEFAULT_LEVEL[r.kind] ?? 'normal'
     // 桌宠气泡：独立于应用内卡片去重（气泡按 petBridge 自己的类型冷却），不受免打扰限制
     if(!r.taskId||!isDndNow())petNotify({ kind: r.kind, title: r.title, body: r.solutions?.[0] ?? r.body })
-    if ((this.cooldownUntil[r.kind] ?? 0) > now) return false
-    // 当日同类同标题去重（跨重启也生效）
+    const cKey = r.memoId ? `memo:${r.memoId}` : r.kind
+    if ((this.cooldownUntil[cKey] ?? 0) > now) return false
+    // 当日同类同标题去重（跨重启也生效）；周期备忘录与任务提醒按各自 id 放行
     const [dayStart] = dayBounds(todayStr())
-    if (!r.taskId && hasReminderToday(r.kind, r.title, dayStart)) {
-      this.cooldownUntil[r.kind] = now + COOLDOWN_MIN[r.kind] * 60_000
+    if (!r.taskId && !r.memoId && hasReminderToday(r.kind, r.title, dayStart)) {
+      this.cooldownUntil[cKey] = now + COOLDOWN_MIN[r.kind] * 60_000
       return false
     }
-    this.cooldownUntil[r.kind] = now + COOLDOWN_MIN[r.kind] * 60_000
-    const item: ReminderItem = { id: randomUUID(), ts: now, ...r }
+    this.cooldownUntil[cKey] = now + COOLDOWN_MIN[r.kind] * 60_000
+    const item: ReminderItem = { id: randomUUID(), ts: now, level, ...r }
     insertReminder(item)
-    audit('reminder:push', { kind: item.kind, title: item.title })
+    audit('reminder:push', { kind: item.kind, level: item.level, title: item.title })
     if (!isDndNow()) {
       try {
         if (Notification.isSupported()) {
-          const n = new Notification({ title: `今日镜 · ${item.title}`, body: item.taskId ? item.body : item.solutions?.[0] ?? item.body, silent: true })
+          const n = new Notification({
+            title: `${level === 'urgent' ? '⏰ ' : ''}今日镜 · ${item.title}`,
+            body: item.taskId || item.memoId ? item.body : item.solutions?.[0] ?? item.body,
+            // 普通提示静默；重要以上响铃且设为 critical，Windows 上显示更久、更不易被折叠
+            silent: level === 'normal',
+            urgency: level === 'urgent' ? 'critical' : 'normal'
+          })
           n.on('click', () => this.notifier({ ...item }, 'click'))
           n.show()
         }

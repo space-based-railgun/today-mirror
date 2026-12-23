@@ -7,7 +7,7 @@ import { EnergyAccumulator } from './energy'
 import path from 'node:path'
 import { encryptField, decryptField } from './crypto'
 import { sanitizeText } from './sanitize'
-import type { Memo } from '../../../shared/types'
+import type { Memo, MemoReminder } from '../../../shared/types'
 import type { AgendaDraft, TaskItem } from '../../../shared/types'
 import { at, sameTitle, validate } from '../../../shared/agenda'
 import { dateKey, shiftDate } from '../../../shared/usage'
@@ -199,6 +199,9 @@ export function openStore(userDataDir: string): void {
   if (!db.prepare('PRAGMA table_info(tasks)').all().some(r=>r.name==='advance')) db.exec('ALTER TABLE tasks ADD COLUMN advance INTEGER NOT NULL DEFAULT 0')
   if (!db.prepare('PRAGMA table_info(tasks)').all().some(r=>r.name==='snooze_at')) db.exec('ALTER TABLE tasks ADD COLUMN snooze_at INTEGER')
   if (!db.prepare('PRAGMA table_info(reminders)').all().some(r=>r.name==='task_id')) db.exec('ALTER TABLE reminders ADD COLUMN task_id INTEGER')
+  if (!db.prepare('PRAGMA table_info(reminders)').all().some(r=>r.name==='level')) db.exec("ALTER TABLE reminders ADD COLUMN level TEXT NOT NULL DEFAULT 'normal'")
+  if (!db.prepare('PRAGMA table_info(reminders)').all().some(r=>r.name==='memo_id')) db.exec('ALTER TABLE reminders ADD COLUMN memo_id TEXT')
+  if (!db.prepare('PRAGMA table_info(memos)').all().some(r=>r.name==='reminder_json')) db.exec('ALTER TABLE memos ADD COLUMN reminder_json TEXT')
   db.exec('CREATE INDEX IF NOT EXISTS idx_rem_task ON reminders(task_id) WHERE task_id IS NOT NULL')
   try {
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_external
@@ -599,22 +602,25 @@ export function getHotspots(day: string, kind: string): HotspotSnapshot | null {
 export function insertReminder(r: ReminderItem): void {
   if (!db) return
   db.prepare(
-    'INSERT OR IGNORE INTO reminders (id, ts, kind, title, body, solutions, task_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).run(r.id, r.ts, r.kind, r.title, r.taskId||r.title==='晨间简报' ? encryptField(r.body) : r.body, r.solutions ? JSON.stringify(r.solutions) : null, r.taskId ?? null)
+    'INSERT OR IGNORE INTO reminders (id, ts, kind, title, body, solutions, task_id, level, memo_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(r.id, r.ts, r.kind, r.title, r.taskId||r.memoId||r.title==='晨间简报' ? encryptField(r.body) : r.body,
+    r.solutions ? JSON.stringify(r.solutions) : null, r.taskId ?? null, r.level ?? 'normal', r.memoId ?? null)
 }
 
 export function listReminders(limit = 30): ReminderItem[] {
   if (!db) return []
   const rows = db
     .prepare('SELECT * FROM reminders WHERE dismissed = 0 ORDER BY ts DESC LIMIT ?')
-    .all(limit) as unknown as Array<{ id: string; ts: number | bigint; kind: string; title: string; body: string; solutions: string | null; task_id:number|null }>
+    .all(limit) as unknown as Array<{ id: string; ts: number | bigint; kind: string; title: string; body: string; solutions: string | null; task_id:number|null; level?:string; memo_id?:string|null }>
   return rows.map((r) => ({
     id: r.id,
     ts: Number(r.ts),
     kind: r.kind as ReminderItem['kind'],
+    level: (r.level ?? 'normal') as ReminderItem['level'],
     title: r.title,
     taskId:r.task_id ?? undefined,
-    body: r.task_id||r.title==='晨间简报' ? decryptField(r.body) : r.body,
+    memoId:r.memo_id ?? undefined,
+    body: r.task_id||r.memo_id||r.title==='晨间简报' ? decryptField(r.body) : r.body,
     solutions: r.solutions ? (JSON.parse(r.solutions) as string[]) : undefined
   }))
 }
@@ -668,13 +674,14 @@ function commitMemo(id: string): void {
   edits.delete(id)
   try {
     if (!db) throw Error('存储未就绪')
-    const { title, body, pinned, archived, updatedAt } = work.value
+    const { title, body, pinned, archived, updatedAt, reminder } = work.value
     const content = encryptField(JSON.stringify({ title, body, capture:work.value.capture }))
-    db.prepare(`INSERT INTO memos (id, content_enc, updated_at, pinned, archived)
-      VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET
+    const reminderJson = reminder ? JSON.stringify(reminder) : null
+    db.prepare(`INSERT INTO memos (id, content_enc, updated_at, pinned, archived, reminder_json)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET
       content_enc=excluded.content_enc, updated_at=excluded.updated_at,
-      pinned=excluded.pinned, archived=excluded.archived`)
-      .run(id, content, updatedAt, Number(pinned), Number(archived))
+      pinned=excluded.pinned, archived=excluded.archived, reminder_json=excluded.reminder_json`)
+      .run(id, content, updatedAt, Number(pinned), Number(archived), reminderJson)
     work.resolve()
   } catch (e) {
     work.reject(e)
@@ -716,9 +723,27 @@ export function listMemos(): Memo[] {
     const { title, body, capture } = JSON.parse(decryptField(String(r.content_enc)))
     if (capture?.candidate && linked.has(r.id)) capture.candidate = false
     if (typeof title !== 'string' || typeof body !== 'string') throw Error('备忘录读取失败')
+    let reminder: MemoReminder | undefined
+    if (r.reminder_json) {
+      try {
+        const parsed = JSON.parse(String(r.reminder_json)) as MemoReminder
+        if (parsed && typeof parsed.hm === 'string' && typeof parsed.nextAt === 'number' && parsed.repeat) reminder = parsed
+      } catch { /* 忽略损坏的提醒配置 */ }
+    }
     return { id: String(r.id), title, body, updatedAt: Number(r.updated_at),
-      pinned: !!r.pinned, archived: !!r.archived, capture }
+      pinned: !!r.pinned, archived: !!r.archived, reminder, capture }
   })
+}
+
+/** 调度器推进周期提醒的下次触发时间，不改变备忘录内容与更新时间 */
+export function updateMemoReminder(id: string, reminder: MemoReminder | null): boolean {
+  if (!db || typeof id !== 'string') return false
+  flushMemos()
+  const pending = edits.get(id)
+  if (pending) pending.value = { ...pending.value, reminder: reminder ?? undefined }
+  return db.prepare('UPDATE memos SET reminder_json = ? WHERE id = ?').run(
+    reminder ? JSON.stringify(reminder) : null, id
+  ).changes === 1
 }
 
 export function deleteMemo(id: string): boolean {
@@ -921,19 +946,29 @@ export function markTaskNotified(id: number, day: string): void {
 export function pendingAlerts(now=new Date()){
   if(!db)return []
   const today=dateKey(now)
+  // 补发窗口 7 天：远期任务当天没开机（关机/出差）再开机时仍会提示一次，不静默丢失
   const rows=db.prepare(`SELECT * FROM tasks WHERE status='open' AND remind_at IS NOT NULL
     AND (notified_day IS NULL OR notified_day!=day)
     AND (day BETWEEN ? AND ? OR snooze_at IS NOT NULL)
-    ORDER BY day,remind_at,id`).all(shiftDate(today,-1),shiftDate(today,1)) as unknown as Parameters<typeof taskRow>[0][]
+    ORDER BY day,remind_at,id`).all(shiftDate(today,-7),shiftDate(today,1)) as unknown as Parameters<typeof taskRow>[0][]
   return rows.filter(r=>{
     const delta=now.getTime()-(r.snooze_at??(at(r.day,r.remind_at!)-Number(r.advance??0)*60000))
-    return delta>=0 && delta<86400000
+    return delta>=0 && delta<7*86400000
   }).map(taskRow)
 }
 
-export function snoozeTask(id:number){
+/** 未来一段时间内的定时任务（不含 fromDay 当天），用于晨间简报预告与提前一天提醒 */
+export function futureTasks(fromDay: string, toDay: string): TaskItem[] {
+  if (!db) return []
+  const rows = db.prepare(`SELECT * FROM tasks WHERE status='open' AND remind_at IS NOT NULL
+    AND day > ? AND day <= ? ORDER BY day, remind_at, id`).all(fromDay, toDay) as unknown as Array<Parameters<typeof taskRow>[0]>
+  return rows.map(taskRow)
+}
+
+export function snoozeTask(id:number, minutes=15){
   if(!db)return false
-  const changed=db.prepare("UPDATE tasks SET snooze_at=?,notified_day=NULL WHERE id=? AND status='open' AND notified_day=day").run(Date.now()+900000,id)
+  const delay=Math.max(1,Math.min(1440,Math.round(Number(minutes)||15)))*60000
+  const changed=db.prepare("UPDATE tasks SET snooze_at=?,notified_day=NULL WHERE id=? AND status='open' AND notified_day=day").run(Date.now()+delay,id)
   if(changed.changes)db.prepare('UPDATE reminders SET dismissed=1 WHERE task_id=?').run(id)
   return changed.changes===1
 }

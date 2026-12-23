@@ -59,7 +59,7 @@ export const api = {
   agenda: () => window.today.agenda() as Promise<TaskItem[]>,
   consult: (mode:'plan'|'recall',q:string,id?:string) => window.today.consult(mode,q,id) as Promise<AssistantReply>,
   schedule: (drafts:AgendaDraft[]) => window.today.schedule(drafts) as Promise<number[]>,
-  snooze: (id:number) => window.today.snooze(id) as Promise<boolean>,
+  snooze: (id:number, minutes=15) => window.today.snooze(id, minutes) as Promise<boolean>,
   onMemoIncoming: (cb:()=>void) => window.today.onMemoIncoming(cb),
   memoScan: (source:MemoSource, text='', auto=false) => window.today.memoScan(source,text,auto) as Promise<MemoScan>,
   memoStart: () => window.today.memoStart() as Promise<boolean>,

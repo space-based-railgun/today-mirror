@@ -262,11 +262,16 @@ export interface BridgeTaskCompleteRequest {
   evidenceMinutes: number
 }
 
+export type ReminderLevel = 'normal' | 'important' | 'urgent'
+
 export interface ReminderItem {
   taskId?: number
+  memoId?: string
   id: string
   ts: number
-  kind: 'rest' | 'focus' | 'error' | 'privacy' | 'status' | 'digest' | 'task' | 'backup'
+  kind: 'rest' | 'focus' | 'error' | 'privacy' | 'status' | 'digest' | 'task' | 'backup' | 'memo'
+  /** 提示力度：normal=静默卡片；important=有声通知+醒目卡片；urgent=持续提醒+窗口闪烁 */
+  level?: ReminderLevel
   title: string
   body: string
   /** 具体解决办法（1–3 条） */
@@ -408,6 +413,27 @@ export type AssistantReply = {
   sources:{id:string;title:string;excerpt:string}[]
 }
 
+/** 重复规则：对标滴答清单 / Things 3 的周期提醒 */
+export type RepeatRule =
+  | { kind: 'none' }
+  | { kind: 'daily'; interval: number; anchor?: string } // 每 N 天（anchor=起始日 YYYY-MM-DD）
+  | { kind: 'weekdays' }                          // 每个工作日
+  | { kind: 'weekly'; days: number[] }            // 0=周日 … 6=周六
+  | { kind: 'monthly'; day: number | 'last' }     // 每月几号 / 最后一天
+  | { kind: 'yearly'; month: number; day: number }
+
+export interface MemoReminder {
+  /** 提醒时刻 HH:mm（本地时间） */
+  hm: string
+  repeat: RepeatRule
+  /** 下次触发的 epoch ms */
+  nextAt: number
+  /** 提示力度，默认 important */
+  level?: ReminderLevel
+  /** 稍后提醒时间（epoch ms），优先于 nextAt */
+  snoozeUntil?: number
+}
+
 export interface Memo {
   id: string
   title: string
@@ -415,6 +441,7 @@ export interface Memo {
   updatedAt: number
   pinned: boolean
   archived: boolean
+  reminder?: MemoReminder
   capture?: { key: string; source: MemoSource|SourceType|'agent'; ts: number; category: string; ai: boolean; candidate?:boolean }
 }
 

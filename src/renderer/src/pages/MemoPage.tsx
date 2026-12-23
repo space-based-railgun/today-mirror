@@ -1,10 +1,12 @@
 import { dateKey } from '../../../../shared/usage'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Memo } from '../../../../shared/types'
+import type { Memo, MemoReminder } from '../../../../shared/types'
+import { describeNextAt, describeRepeat } from '../../../../shared/recurrence'
 import { api } from '../api'
 import { useApp } from '../state'
 import { MemoCapture, origin } from '../components/MemoCapture'
 import { AutomationPanel } from '../components/AutomationPanel'
+import { MemoReminderPanel } from '../components/MemoReminderPanel'
 import '../styles/memo.css'
 
 const blank = (): Memo => ({
@@ -20,7 +22,7 @@ const when = (time: number) => {
 }
 
 type Props = {visible:boolean; openTasks:()=>void;target?:string;plan:(id:string,title:string)=>void}
-type Panel = 'task'|'added'|'delete'|null
+type Panel = 'task'|'added'|'delete'|'reminder'|null
 
 export function MemoPage({visible,openTasks,target,plan}:Props) {
   const {snap}=useApp()
@@ -183,6 +185,14 @@ export function MemoPage({visible,openTasks,target,plan}:Props) {
     save(next,immediate)
     if(next.archived!==archive)select(rows.find(m=>m.id!==next.id)??blank())
   }
+  function saveReminder(reminder?: MemoReminder) {
+    const next: Memo = { ...draft, reminder, updatedAt: Date.now() }
+    setDraft(next)
+    setNotes(prev => [next, ...prev.filter(m => m.id !== next.id)].sort(order))
+    save(next, true)
+    setPanel(null)
+    notify(reminder ? `已设置提醒：${describeNextAt(reminder.nextAt)} · ${describeRepeat(reminder.repeat, reminder.hm)}` : '已关闭该备忘录的提醒')
+  }
   async function remove() {
     setBusy(true)
     try {
@@ -239,7 +249,7 @@ export function MemoPage({visible,openTasks,target,plan}:Props) {
         <div className="memo-items">
           {!rows.length && <div className="memo-empty">{query.trim()?'没有匹配的备忘录':pending?'暂无待确认任务':archive?'暂无归档':'写下第一条备忘录，内容会自动保存。'}</div>}
           {rows.map(m=><button key={m.id} className="memo-item" disabled={busy} aria-current={m.id===draft.id} onClick={()=>select(m)}>
-            <strong>{m.pinned && !archive && <em>置顶</em>}{m.capture && <em className="memo-tag">{m.capture.category}</em>}{heading(m)||'无标题'}</strong>
+            <strong>{m.pinned && !archive && <em>置顶</em>}{m.reminder && !m.archived && <em className="memo-tag" title={describeRepeat(m.reminder.repeat, m.reminder.hm)}>⏰ {describeNextAt(m.reminder.snoozeUntil ?? m.reminder.nextAt)}</em>}{m.capture && <em className="memo-tag">{m.capture.category}</em>}{heading(m)||'无标题'}</strong>
             <small><time>{when(m.updatedAt)}</time>{(m.title.trim()?m.body:m.body.trim().split('\n').slice(1).join(' ')).trim().slice(0,100)||'暂无正文'}</small>
           </button>)}
         </div>
@@ -251,6 +261,8 @@ export function MemoPage({visible,openTasks,target,plan}:Props) {
             {archive?<><button disabled={busy} onClick={()=>edit({archived:false},true)}>恢复</button>
               <button className="danger" disabled={busy || !!status[draft.id]} onClick={()=>setPanel('delete')}>永久删除</button></>:<>
               <button disabled={!saved||busy} aria-pressed={draft.pinned} onClick={()=>edit({pinned:!draft.pinned},true)}>{draft.pinned?'取消置顶':'置顶'}</button>
+              <button disabled={busy} aria-pressed={!!draft.reminder} onClick={()=>setPanel(panel==='reminder'?null:'reminder')}>
+                {draft.reminder?'⏰ '+describeRepeat(draft.reminder.repeat,draft.reminder.hm):'⏰ 周期提醒'}</button>
               <button disabled={!saved||busy} onClick={()=>edit({archived:true},true)}>归档</button>
               <button className="memo-ai" disabled={!saved||busy||!!status[draft.id]} onClick={()=>plan(draft.id,heading(draft))}>提取安排</button>
               <button className="primary" disabled={!heading(draft)||busy} onClick={()=>{
@@ -260,6 +272,11 @@ export function MemoPage({visible,openTasks,target,plan}:Props) {
             </>}
           </div>
           {draft.capture && <small className="memo-origin">{origin(draft)}{linked.has(draft.id)?' · 已转任务':''}</small>}
+          {!archive && draft.reminder && panel!=='reminder' && <small className="memo-origin memo-reminder-hint">
+            ⏰ {describeRepeat(draft.reminder.repeat, draft.reminder.hm)} · 下次 {describeNextAt(draft.reminder.snoozeUntil ?? draft.reminder.nextAt)}
+            <button onClick={()=>setPanel('reminder')}>修改</button>
+          </small>}
+          {!archive && panel==='reminder' && <MemoReminderPanel memo={draft} save={saveReminder} close={()=>setPanel(null)}/>}
           {candidate(draft)&&<div className="memo-inline">确认后才加入日程。<button onClick={()=>{edit({capture:{...draft.capture!,candidate:false,category:'资料'}},true);onlyPending(false)}}>仅留作笔记</button></div>}
           {panel==='task' && <form className="memo-inline" onSubmit={e=>{e.preventDefault();void addTask()}}>
             <input autoFocus aria-label="任务标题" maxLength={120} value={task} disabled={busy} onChange={e=>setTask(e.target.value)}/>

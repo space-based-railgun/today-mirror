@@ -62,4 +62,31 @@
 .notice details p {margin-top:4px}
 .notice-tools:not(:empty) {margin-top:12px}
 .quiet button {margin-top:15px}
+/* 醒目提醒：对标滴答清单 / Things 3 的置顶提醒卡，重要以上高对比 + 脉冲 */
+.notice.level-important {border-color:#f5b66355;box-shadow:inset 3px 0 0 var(--warn),0 8px 26px #00000033}
+.notice.level-urgent {border-color:#ff7d7d77;box-shadow:inset 4px 0 0 var(--bad),0 10px 30px #00000040}
+.notice .snooze-options {display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center}
+.notice .snooze-options button {padding:3px 9px;font-size:12px;color:var(--cyan);border-color:#71daba44}
+.notice.spotlight {display:flex;align-items:flex-start;gap:18px;margin-bottom:18px;padding:22px 24px;
+  background:linear-gradient(120deg,#3a2920,#241d24 60%,var(--panel));border:1px solid #ffb56b88;
+  border-left:5px solid var(--warn);animation:notice-pulse 2.4s ease-in-out infinite}
+.notice.spotlight.level-urgent {background:linear-gradient(120deg,#452125,#271c25 60%,var(--panel));
+  border-color:#ff808088;border-left-color:var(--bad)}
+.notice.spotlight .spotlight-mark {font-size:32px;line-height:1;flex-shrink:0;filter:drop-shadow(0 0 8px #ffb56b66)}
+.notice.spotlight .spotlight-main {flex:1;min-width:0}
+.notice.spotlight h2 {font-size:19px;font-weight:650;letter-spacing:.02em;margin:6px auto 4px 0;color:#fff4e3}
+.notice.spotlight.level-urgent h2 {color:#ffe4e2}
+.notice.spotlight .spotlight-tag {font-size:12px;font-weight:650;letter-spacing:.04em;color:#ffcf95;background:#ffb56b24;border:1px solid #ffb56b55;padding:4px 10px;border-radius:999px}
+.notice.spotlight.level-urgent .spotlight-tag {color:#ffb0ae;background:#ff808024;border-color:#ff808055}
+.notice.spotlight .notice-tools {margin-top:14px}
+@keyframes notice-pulse {
+  0%,100% {box-shadow:inset 4px 0 0 var(--warn),0 0 0 0 #ffb56b28}
+  50% {box-shadow:inset 4px 0 0 var(--warn),0 0 0 8px #ffb56b00}
+}
+.notice.spotlight.level-urgent {animation-name:notice-pulse-urgent}
+@keyframes notice-pulse-urgent {
+  0%,100% {box-shadow:inset 5px 0 0 var(--bad),0 0 0 0 #ff808033}
+  50% {box-shadow:inset 5px 0 0 var(--bad),0 0 0 9px #ff808000}
+}
+@media(prefers-reduced-motion:reduce){.notice.spotlight{animation:none}}
 @media(max-width:1280px){.app-shell .workbench .tabbar button{padding-inline:8px;font-size:13px}.app-shell .feed-controls button{padding-inline:8px}}

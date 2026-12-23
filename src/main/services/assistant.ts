@@ -35,7 +35,7 @@ export async function consult(mode:'plan'|'recall',query:string,memoId?:string):
   const drafts=input.flatMap(({id,text})=>{
     if(/已完成|已经完成|取消了|已取消|无需|不用提醒|不再需要/.test(text))return []
     if(ai&&!selected.has(id))return []
-    if(!ai&&(memo||rows.length>1)&&!/(提醒|跟进|核对|提交|整理|发给|安排|参加|准备|联系|确认|更新|复核|讨论|汇报|会议|评审|采购|检查|完成|明天|明早|周[一二三四五六日]|\d{1,2}[:点])/.test(text))return []
+    if(!ai&&(memo||rows.length>1)&&!/(提醒|跟进|核对|提交|整理|发给|安排|参加|准备|联系|确认|更新|复核|讨论|汇报|会议|评审|采购|检查|完成|明天|明早|周[一二三四五六日]|\d{1,2}[:点]|\d+\s*(?:分钟|小时|天|日|周|个?月)(?:以)?后|两周后|半个月后)/.test(text))return []
     const draft=parseWhen(text,base)
     if(selected.has(id))draft.title=selected.get(id)!
     if(memo && draft.day===date&&!/今|今天|周|明|后天|星期|月|分钟后|小时后/.test(text))draft.day=dateKey(new Date())

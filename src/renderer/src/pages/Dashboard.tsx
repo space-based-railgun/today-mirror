@@ -18,15 +18,15 @@ import { prettyApp } from '../stats'
 import { Icon, type ViewKey } from '../components/TopBar'
 import { dateKey, duration, compareText } from '../../../../shared/usage'
 
-type Nav = {go:(v:ViewKey)=>void}
+type Nav = {go:(v:ViewKey)=>void;read?:(id:string)=>void}
 
-export function ToolsPage({view,go,tasks}:Nav & {view:'inbox'|'explore'|'control';tasks:()=>void}) {
+export function ToolsPage({view,go,tasks,read}:Nav & {view:'inbox'|'explore'|'control';tasks:()=>void}) {
   const {snap,reminders,dismissReminder,refresh}=useApp()
   if (!snap) return null
   const paused=snap.privacy.state==='paused'
   return <div className="view-scroll"><div className="desk tools">
     <div className="page-heading"><h1>{{inbox:'提醒中心',explore:'资讯与搜索',control:'采集管理'}[view]}</h1></div>
-    {view==='inbox' && <ReminderStack items={reminders} onDismiss={dismissReminder} go={go} tasks={tasks}/>}
+    {view==='inbox' && <ReminderStack items={reminders} onDismiss={dismissReminder} go={go} tasks={tasks} openMemo={read}/>}
     {view==='explore' && <div className="tools-stack"><SearchPanel/><ExternalHotspotPanel/></div>}
     {view==='control' && <div className="tools-stack">
         <div className="glass hud">

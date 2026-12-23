@@ -108,6 +108,8 @@ function createWindow(): void {
 // ---------- 托盘 ----------
 
 let trayIcons: { on: Electron.NativeImage; paused: Electron.NativeImage; off: Electron.NativeImage } | null = null
+let alertBlink: NodeJS.Timeout | null = null
+let alertActive = false
 
 function ensureTrayIcons(): void {
   if (trayIcons) return
@@ -118,14 +120,32 @@ function ensureTrayIcons(): void {
   }
 }
 
+function trayIconForState(): Electron.NativeImage {
+  const state = privacyState()
+  return state === 'on' ? trayIcons!.on : state === 'paused' ? trayIcons!.paused : trayIcons!.off
+}
+
+/** 重要提醒未确认时托盘闪烁 + 窗口闪烁，直到点「知道了」或通知 */
+function setAlertActive(on: boolean): void {
+  alertActive = on
+  if (alertBlink) { clearInterval(alertBlink); alertBlink = null }
+  if (on) {
+    let flip = false
+    alertBlink = setInterval(() => {
+      flip = !flip
+      if (tray && trayIcons) tray.setImage(flip ? trayIcons.paused : trayIconForState())
+    }, 900)
+  }
+  updateTray()
+}
+
 function updateTray(): void {
   if (!tray || !manager) return
   ensureTrayIcons()
   const state = privacyState()
-  const icon = state === 'on' ? trayIcons!.on : state === 'paused' ? trayIcons!.paused : trayIcons!.off
-  tray.setImage(icon)
+  tray.setImage(trayIconForState())
   const label = state === 'on' ? '采集运行中' : state === 'paused' ? '已暂停' : '已总关闭'
-  tray.setToolTip(`今日镜 — ${label}（本机处理 · 不上传云端）`)
+  tray.setToolTip(`今日镜 — ${label}${alertActive ? ' · 有重要提醒待确认' : ''}（本机处理 · 不上传云端）`)
 }
 
 function buildTray(): void {
@@ -381,6 +401,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.getReminders, () => reminders.list())
   ipcMain.handle(IPC.dismissReminder, (_e, id: string) => {
     reminders.dismiss(id)
+    if (!reminders.list().some((r) => r.level === 'urgent' || r.level === 'important')) setAlertActive(false)
     return true
   })
 
@@ -412,8 +433,8 @@ function registerIpc(): void {
     pushRemindersNow()
     return ids
   })
-  ipcMain.handle(IPC.snooze, (_e,id) => {
-    const ok=snoozeTask(id)
+  ipcMain.handle(IPC.snooze, (_e,id,minutes) => {
+    const ok=snoozeTask(Number(id), Number(minutes) || 15)
     if(ok)pushRemindersNow()
     return ok
   })
@@ -548,8 +569,17 @@ void app.whenReady()
   )
   reminders.setNotifier((r, source) => {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.pushReminders, r)
-    // 通知点击：打开驾驶舱直达内容
-    if (source === 'click') showWindow()
+    // 通知点击：打开驾驶舱直达内容并停止闪烁
+    if (source === 'click') {
+      showWindow()
+      setAlertActive(false)
+      return
+    }
+    if (source === 'push' && !isDndNow() && (r.level === 'important' || r.level === 'urgent')) {
+      win?.flashFrame(true)
+      setAlertActive(true)
+      if (r.level === 'urgent') win?.showInactive()
+    }
     updateTray()
   })
   startScheduler(() => manager?.sync())

@@ -3,7 +3,9 @@ import { audit } from './audit'
 import { expireTodayAuths, getConfig, todayStr } from './config'
 import { hmCompare } from './time'
 import { generateReport, reportExists, generateWeeklyReport } from './report'
-import { runDailyCleanup, summarizeDay, countRawEvents, getSummaryRows, getReport, openTaskTitles, getPlan, listTasks, markTaskNotified } from './store'
+import { runDailyCleanup, summarizeDay, countRawEvents, getSummaryRows, getReport, openTaskTitles, getPlan, listTasks, markTaskNotified, listMemos, updateMemoReminder, futureTasks } from './store'
+import { describeRepeat, nextOccurrence } from '../../../shared/recurrence'
+import { shiftDate } from '../../../shared/usage'
 import { updateProfileDay } from './profile'
 import { fetchExternalHotspots } from './hotspots'
 import { reminders } from './reminders'
@@ -24,7 +26,8 @@ const flags = {
   weeklyDay: '',
   briefingDay: '',
   backupDay: '',
-  sleepNudgeDay: ''
+  sleepNudgeDay: '',
+  tomorrowDay: ''
 }
 
 let lastDay = ''
@@ -76,6 +79,11 @@ export async function maybeMorningBriefing(trigger: 'unlock' | 'resume' | 'tick'
     }
     const openN = openTaskTitles(day).length
     if (openN > 0) lines.push(`待办任务共 ${openN} 项`)
+    // 远期任务预告：未来 7 天内已定时的任务提前亮出来（含 10 天后这类安排进入窗口时）
+    const upcoming = futureTasks(day, shiftDate(day, 7))
+    if (upcoming.length) {
+      lines.push('未来 7 天安排　' + upcoming.slice(0, 3).map((t) => `${t.day.slice(5)} ${t.remindAt} ${t.title.slice(0, 18)}`).join(' ｜ ') + (upcoming.length > 3 ? ` 等 ${upcoming.length} 项` : ''))
+    }
     if (lines.length === 0) return
     reminders.push({ kind: 'digest', title: '晨间简报', body: lines.join('\n') })
     audit('briefing:morning', { trigger })
@@ -180,6 +188,22 @@ function tick(onDayChange: () => void): void {
   // 晨间简报：05:00–12:00 之间第一次触发（解锁/唤醒/启动都会调进来）
   void maybeMorningBriefing('tick')
 
+  // 明日预告：20:00 后当天一次，提醒明天已定时的安排（对标滴答清单「明日提醒」）
+  if (flags.tomorrowDay !== day && hmCompare(now, '20:00') >= 0) {
+    flags.tomorrowDay = day
+    const tomorrow = nextDayStrOf(day)
+    const list = futureTasks(day, tomorrow).filter((t) => t.day === tomorrow)
+    if (list.length) {
+      reminders.push({
+        kind: 'task',
+        level: 'important',
+        title: '明日提醒',
+        body: `明天有 ${list.length} 项安排：` + list.slice(0, 3).map((t) => `${t.remindAt} ${t.title}`).join(' ｜ ') + (list.length > 3 ? ' 等' : ''),
+        solutions: ['打开任务可提前核对时间、时长或提前提醒量', '明天到点会再次以醒目提醒通知你']
+      })
+    }
+  }
+
   // L1：跨天回填——学伴任务下发时是「明天」（remind_at 为空），滚到当天后补算提醒
   for (const t of listTasks(day)) {
     if (t.status !== 'open' || t.source !== 'zhiyuan' || t.remindAt || t.notifiedDay === day) continue
@@ -239,6 +263,9 @@ function tick(onDayChange: () => void): void {
     }
   }
 
+  // 备忘录周期提醒（20 秒粒度，到点即触发）
+  memoRemindersTick()
+
   // 每 5 分钟：周期提醒（久坐/切换/无事件）
   reminderTick++
   if (reminderTick >= 15) {
@@ -248,6 +275,32 @@ function tick(onDayChange: () => void): void {
 
   // L1：证据回写重试（内部 30 秒节流）
   void flushOutbox()
+}
+
+/** 备忘录周期提醒：到期触发醒目提醒并推进下次时间（单次提醒触发后自动清除） */
+function memoRemindersTick(): void {
+  const now = Date.now()
+  let memos
+  try { memos = listMemos() } catch { return }
+  for (const m of memos) {
+    const r = m.reminder
+    if (!r || m.archived) continue
+    const target = r.snoozeUntil ?? r.nextAt
+    if (!Number.isFinite(target) || target > now) continue
+    const title = m.title.trim() || m.body.trim().split('\n', 1)[0].slice(0, 60) || '备忘录'
+    reminders.push({
+      kind: 'memo',
+      memoId: m.id,
+      level: r.level ?? 'important',
+      title: `备忘录提醒 · ${title.slice(0, 40)}`,
+      body: m.body.trim().slice(0, 300) || title,
+      solutions: [describeRepeat(r.repeat, r.hm)]
+    })
+    const anchor = r.repeat.kind === 'daily' ? r.repeat.anchor : undefined
+    const nextAt = r.repeat.kind === 'none' ? 0 : (nextOccurrence(r.repeat, new Date(now), r.hm, anchor) ?? 0)
+    updateMemoReminder(m.id, nextAt ? { ...r, nextAt, snoozeUntil: undefined } : null)
+    audit('memo:remind', { id: m.id, nextAt })
+  }
 }
 
 function periodicReminders(day: string): void {

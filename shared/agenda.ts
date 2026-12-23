@@ -61,10 +61,18 @@ const relative=/今天|今日|今晚|明天|明早|明晚|大后天|后天/
 const weekday=/(下下|下|本|这)?(?:周|星期|礼拜)([一二三四五六日天])/
 const specific=/(?:(\d{4})[-年/])?(\d{1,2})[-月/](\d{1,2})[日号]?/
 const point=/(凌晨|早上|上午|中午|下午|晚上|傍晚|今晚|明晚|明早)?\s*(\d{1,2}|[一二两三四五六七八九十零]{1,3})\s*(?:[:：](\d{2})|[点时](半|一刻|三刻|\d{1,2}|[一二三四五六七八九十零]{1,3})?分?)/
-const after=/(半|\d+|[一二两三四五六七八九十]+)(分钟|小时)后/
+const after=/(半|\d+|[一二两三四五六七八九十]+)\s*(分钟|小时|天|日|周|星期|个?月)\s*(?:以)?后/
 const leadRe=/提前\s*(半|\d+|[一二两三四五六七八九十]+)\s*(分钟|小时)/
 const lengthRe=/(?:预计|耗时|时长|持续|用时|安排)\s*(半|\d+|[一二两三四五六七八九十]+)\s*(分钟|小时)/
 const duration=(m:RegExpMatchArray)=>m[1]==='半'?30:number(m[1])*(m[2]==='小时'?60:1)
+/** 相对偏移（分钟后 / 小时后 / 天后 / 周后 / 个月后）→ 毫秒 */
+const offsetOf=(m:RegExpMatchArray)=>{
+  const n=m[1]==='半'?0.5:number(m[1])
+  const unit=m[2]
+  const minutes=unit==='分钟'?1:unit==='小时'?60:unit==='天'||unit==='日'?1440:unit==='周'||unit==='星期'?7*1440:30*1440
+  return n*minutes*60000
+}
+const longOffset=(m:RegExpMatchArray)=>/天|日|周|星期|月/.test(m[2])
 export function parseWhen(raw:string,base=new Date()):AgendaDraft{
   const s=raw.normalize('NFKC')
   const today=dateKey(base), rel=s.match(relative), wd=s.match(weekday), fixed=s.match(specific)
@@ -79,18 +87,25 @@ export function parseWhen(raw:string,base=new Date()):AgendaDraft{
     day=shiftDate(weekStart(today),'一二三四五六日'.indexOf(wd[2].replace('天','日'))+(wd[1]==='下下'?14:wd[1]==='下'?7:0))
     if(!wd[1]&&day<today)day=shiftDate(day,7)
   }
-  if(shift){
-    const d=new Date(base.getTime()+duration(shift)*60000)
-    day=dateKey(d);hm=hmOf(d)
-  }else if(time){
+  let timeHm=''
+  if(time){
     let h=number(time[2])
     const part=time[1]??rel?.[0]??''
     if(/下午|晚上|傍晚|今晚|明晚/.test(part)&&h<12)h+=12
     if(part==='中午'&&h<6)h+=12
     if(part==='凌晨'&&h===12)h=0
     const m=time[3]??time[4]??'0'
-    hm=pad(h)+':'+pad(m==='半'?30:m==='一刻'?15:m==='三刻'?45:number(m))
+    timeHm=pad(h)+':'+pad(m==='半'?30:m==='一刻'?15:m==='三刻'?45:number(m))
   }
+  if(shift){
+    const d=new Date(base.getTime()+offsetOf(shift))
+    day=dateKey(d)
+    if(longOffset(shift)){
+      // 「10 天后 / 两周后 / 一个月后」：写了时刻就用它；没写默认 09:00，避免静默不提醒
+      if(timeHm) hm=timeHm
+      else { hm='09:00'; warning='未写明具体时间，已默认 09:00 提醒，可在确认前修改' }
+    }else hm=hmOf(d)
+  }else if(timeHm)hm=timeHm
   if(!hm && /提醒|上午|中午|下午|晚上|明早|今晚|明晚/.test(s))warning='未写明具体时间，请补充后再设提醒'
   if(/每[天周月年]|工作日/.test(s))warning='本次只安排一次，请确认日期'
   const title=s.replace(/每(?=周[一二三四五六日天])/,'').replace(/每(?:个)?工作日|每天|每日|每周/,'').replace(leadRe,'').replace(lengthRe,'').replace(after,'').replace(specific,'').replace(weekday,'')

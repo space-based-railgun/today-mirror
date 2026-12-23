@@ -56,7 +56,7 @@ const api = {
   workspace: (key:string,input:unknown) => ipcRenderer.invoke(IPC.workspace,key,input),
   consult: (mode:string,q:string,id?:string) => ipcRenderer.invoke(IPC.assistant,mode,q,id),
   schedule: (drafts:unknown) => ipcRenderer.invoke(IPC.schedule,drafts),
-  snooze: (id:number) => ipcRenderer.invoke(IPC.snooze,id),
+  snooze: (id:number, minutes?:number) => ipcRenderer.invoke(IPC.snooze,id,minutes),
   onMemoIncoming: (cb:(...args:unknown[])=>void) => subscribe(IPC.memoIncoming,cb),
   memoScan: (source:MemoSource, text:string, auto:boolean) => ipcRenderer.invoke(IPC.memoScan,source,text,auto),
   memoStart: () => ipcRenderer.invoke(IPC.memoStart),
