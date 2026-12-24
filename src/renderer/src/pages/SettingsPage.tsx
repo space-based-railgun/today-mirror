@@ -53,6 +53,7 @@ export function SettingsPage() {
   const [notifyBusy, setNotifyBusy] = useState(false)
   const [weatherHint, setWeatherHint] = useState('')
   const [cityDraft, setCityDraft] = useState('')
+  const [autoHint, setAutoHint] = useState('')
 
   const loadAudit = async () => setAuditLog(await api.getAudit())
 
@@ -219,6 +220,13 @@ export function SettingsPage() {
           <div className="set-row"><span className="lab">高对比模式</span>
             <div className={`toggle ${cfg.highContrast ? 'on' : ''}`} onClick={() => void api.setGeneral({ highContrast: !cfg.highContrast }).then(() => refresh())} />
             <span className="hint">关闭毛玻璃、提亮文字</span>
+          </div>
+          <div className="set-row"><span className="lab">开机自启</span>
+            <div className={`toggle ${cfg.autoStart ? 'on' : ''}`} onClick={() => void api.autoStart(!cfg.autoStart).then((st) => {
+              setAutoHint(st.supported ? (st.error ?? (st.enabled ? '已登记到 Windows 启动项' : '已从启动项移除')) : `无法设置：${st.error ?? '系统不支持'}`)
+              refresh()
+            })} />
+            <span className="hint">登录 Windows 后自动在托盘常驻，不弹主窗口；免打扰与提醒规则照常生效{autoHint && ` · ${autoHint}`}</span>
           </div>
           <div className="set-row"><span className="lab">Ollama 本地模型</span>
             <div className={`toggle ${cfg.ai?.enabled ? 'on' : ''}`} onClick={() => void api.setGeneral({ ai: { enabled: !cfg.ai?.enabled, model: cfg.ai?.model ?? '' } }).then(() => refresh())} />

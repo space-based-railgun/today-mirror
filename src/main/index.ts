@@ -31,6 +31,7 @@ import { ollamaStatus, chatAskStream, abortChat } from './services/ai'
 import { getNotifyDigest, syncNotifications } from './services/notifications'
 import { geocodeCity, weatherNow } from './services/weather'
 import { quickAsk } from './services/quickAsk'
+import { applyAutoStart, getAutoStart, syncAutoStartState, AUTO_START_FLAG } from './services/autoStart'
 import { randomUUID } from 'node:crypto'
 import { initDataDir, getCurrentDataDir, migrateDataDir } from './services/dataDir'
 import { getBridgeStatus, stopBridge, syncBridge } from './services/bridge'
@@ -42,6 +43,8 @@ let manager: SensorManager | null = null
 let quitting = false
 
 const isDev = !!process.env['VITE_DEV_SERVER_URL']
+// 登录自启：只在托盘常驻，不主动弹主窗口（点托盘/通知照常打开）
+const launchedByAutoStart = process.argv.includes(AUTO_START_FLAG)
 
 // 防瞬态字形图集损坏（曾出现整行中文显示为错误汉字、重启自愈）：
 // 禁用 GPU 着色器磁盘缓存，代价是每次启动重编译着色器（毫秒级）
@@ -89,7 +92,10 @@ function createWindow(): void {
       sandbox: true
     }
   })
-  win.once('ready-to-show', () => win?.show())
+  win.once('ready-to-show', () => {
+    // 开机自启静默常驻托盘：保留窗口进程接收提醒与推送，但不抢焦点
+    if (!launchedByAutoStart) win?.show()
+  })
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url)
     return { action: 'deny' }
@@ -500,6 +506,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC.weatherNow, (_e, force?: boolean) => weatherNow(force === true))
   ipcMain.handle(IPC.geocodeCity, (_e, name: string) => geocodeCity(String(name ?? '')))
   ipcMain.handle(IPC.quickAsk, (_e, q: string) => quickAsk(String(q ?? '')))
+  ipcMain.handle(IPC.autoStart, (_e, enabled?: boolean) =>
+    typeof enabled === 'boolean' ? applyAutoStart(enabled) : getAutoStart()
+  )
 
   // 提醒附带的一键动作
   ipcMain.handle(IPC.reminderAction, (_e, action: string) => {
@@ -571,6 +580,7 @@ void app.whenReady()
   if (cryptoRes.fallback) audit('crypto:dpapi-fallback', {})
   initConfig(userData)
   openStore(userData)
+  syncAutoStartState()
   connectCapture(()=>{if(win&&!win.isDestroyed())win.webContents.send(IPC.memoIncoming)})
   void resumeAgent().catch(()=>audit('memo:agent-unavailable',{}))
   syncBridge(defaultUserDataDir)

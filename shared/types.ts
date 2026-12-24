@@ -96,6 +96,8 @@ export interface AppConfig {
   notifyWatch?: { enabled: boolean }
   /** 首页天气卡（可选）：手动城市，Open-Meteo 免密钥；只发送城市坐标 */
   weather?: { enabled: boolean; city: string; lat?: number; lon?: number }
+  /** 开机自启（登录 Windows 后自动启动，最小化到托盘）；以系统启动项实际状态为准 */
+  autoStart?: boolean
 }
 
 // ---------- 系统通知摘要 / 天气 / 首页简报 ----------
@@ -156,6 +158,16 @@ export interface GeoResult {
   lat?: number
   lon?: number
   error?: string
+}
+
+/** 开机自启状态与设置结果 */
+export interface AutoStartState {
+  enabled: boolean
+  supported: boolean
+  /** 设置失败或系统未接受注册时的原因 */
+  error?: string
+  /** 写入 Windows 启动项的实际命令（便于排查） */
+  command?: string
 }
 
 /** 同名进程组的资源统计 */
@@ -734,6 +746,7 @@ export const IPC = {
   weatherNow: 'weather:now',
   geocodeCity: 'weather:geocode',
   quickAsk: 'assistant:quick-ask',
+  autoStart: 'app:autostart',
   openExternal: 'shell:open-external',
   chooseFile: 'dialog:choose-file',
   pushEvents: 'push:events',
@@ -769,7 +782,8 @@ export function defaultConfig(): AppConfig {
     energy: { enabled: false, intervalSec: 5 },
     identity: {},
     notifyWatch: { enabled: false },
-    weather: { enabled: false, city: '' }
+    weather: { enabled: false, city: '' },
+    autoStart: false
   }
 }
 
