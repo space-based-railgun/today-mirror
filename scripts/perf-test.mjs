@@ -597,7 +597,56 @@ try {
   assert.equal(pending('2099-05-02T23:39:59').length,0)
   assert.equal(pending('2099-05-02T23:40:00').length,2)
   assert.equal(pending('2099-05-03T09:40:00').length,2)
-  assert.equal(pending('2099-05-03T23:41:00').length,0)
+  assert.equal(pending('2099-05-03T23:41:00').length,2)
+  assert.equal(pending('2099-05-09T23:39:59').length,2)
+  assert.equal(pending('2099-05-09T23:40:00').length,0)
+  const alarms=await import(pathToFileURL(join(root,'shared/recurrence.ts')))
+  const first=(rule,from,hm='09:00')=>alarms.firstOccurrence(rule,hm,new Date(from))
+  assert.equal(first({kind:'weekly',days:[2],anchor:'2030-01-08'},'2029-12-31T12:00:00'),+new Date('2030-01-08T09:00:00'))
+  assert.equal(first({kind:'weekdays',anchor:'2030-02-30'},'2029-12-31T12:00:00'),null)
+  assert.equal(first({kind:'none',date:'2030-01-03'},'2030-01-03T08:59:59'),+new Date('2030-01-03T09:00:00'))
+  assert.equal(first({kind:'none',date:'2030-01-03'},'2030-01-03T09:00:00'),null)
+  assert.equal(first({kind:'daily',interval:3,anchor:'2030-01-03'},'2030-01-04T09:00:00'),+new Date('2030-01-06T09:00:00'))
+  for(const [year,month,date,expected] of [[2028,2,29,29],[2027,2,29,28],[2030,3,31,31],[2030,6,30,30]]){
+    assert.equal(first({kind:'yearly',month,day:date},year+'-01-01T00:00:00'),+new Date(year,month-1,expected,9))
+  }
+  assert.equal(agenda.parseWhen('一个月后下午三点复查',new Date('2028-01-31T08:00:00')).day,'2028-02-29')
+  assert.equal(agenda.parseWhen('两周后准备考试',baseTime).day,'2027-01-14')
+  const once={hm:'10:00',repeat:{kind:'none',date:'2099-11-10'},nextAt:+new Date('2099-11-10T10:00:00')}
+  const am={...memo,id:'aaaa0000-0011-4400-bb00-001122334455',title:'明天提交报告',archived:false}
+  await store.saveMemo(am,true)
+  store.setMemoAlarm(am.id,once)
+  assert.equal(store.dueMemoAlarms(once.nextAt-1).length,0)
+  assert.equal(store.dueMemoAlarms(once.nextAt)[0].id,am.id)
+  store.updateMemoReminder(am.id,null)
+  await store.saveMemo({...am,reminder:once,body:'编辑更新'},true)
+  assert.equal(store.dueMemoAlarms(once.nextAt).length,0)
+  store.insertReminder({kind:'memo',id:'demo-alarm',ts:Date.now(),memoId:am.id,title:'提醒测试标题',body:'提醒测试正文'})
+  assert.equal(store.listReminders().find(v=>v.id==='demo-alarm').title,'提醒测试标题')
+  assert.ok(store.snoozeMemoAlarm('demo-alarm',15))
+  assert.equal(store.snoozeMemoAlarm('demo-alarm',15),false)
+  assert.equal(store.dueMemoAlarms(Date.now()+16*60000)[0].body,'编辑更新')
+  store.setMemoAlarm(am.id,null)
+  const notify=await current.load('notifications')
+  assert.equal(notify.filteredNotice('测试','验证码','456123'),true)
+  assert.equal(notify.filteredNotice('测试','登录码','Your verification code is 555555'),true)
+  assert.equal(notify.filteredNotice('测试','项目评审','请准备下周材料'),false)
+  const savedCfg=structuredClone(getConfig())
+  getConfig().weather={enabled:true,city:'测试地点',lat:30,lon:120}
+  const weather=await current.load('weather')
+  const savedFetch=globalThis.fetch
+  try{
+    let hits=0
+    globalThis.fetch=async()=>{hits++;return {ok:true,json:async()=>({current:{temperature_2m:18,apparent_temperature:16,relative_humidity_2m:50,weather_code:1,wind_speed_10m:8},daily:{time:['2026-12-26'],weather_code:[1],temperature_2m_max:[21],temperature_2m_min:[12],precipitation_probability_max:[30]}})}}
+    const [w]=await Promise.all([weather.weatherNow(),weather.weatherNow()])
+    assert.ok(w.ok&&w.current.temp===18)
+    assert.equal(hits,1)
+    globalThis.fetch=async()=>{throw Error('offline')}
+    assert.ok((await weather.weatherNow(true)).stale)
+    getConfig().weather.enabled=false
+    assert.ok(!(await weather.weatherNow()).ok)
+  }finally{globalThis.fetch=savedFetch;Object.assign(getConfig(),savedCfg)}
+  console.log('PASS: calendar dates, one-shot alarms, snooze, editing after delivery, notification filters, forecast coalescing and offline cache')
   getConfig().pet={enabled:false}
   const {reminders}=await current.load('reminders')
   for(const t of pending('2099-05-02T23:40:00')){

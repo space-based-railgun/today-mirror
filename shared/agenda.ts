@@ -99,6 +99,11 @@ export function parseWhen(raw:string,base=new Date()):AgendaDraft{
   }
   if(shift){
     const d=new Date(base.getTime()+offsetOf(shift))
+    if(/月/.test(shift[2])&&shift[1]!=='半'){
+      const months=number(shift[1])
+      d.setTime(base.getTime());d.setDate(1);d.setMonth(d.getMonth()+months)
+      d.setDate(Math.min(base.getDate(),new Date(d.getFullYear(),d.getMonth()+1,0).getDate()))
+    }
     day=dateKey(d)
     if(longOffset(shift)){
       // 「10 天后 / 两周后 / 一个月后」：写了时刻就用它；没写默认 09:00，避免静默不提醒

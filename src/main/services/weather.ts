@@ -57,7 +57,17 @@ export async function geocodeCity(rawName: string): Promise<GeoResult> {
 }
 
 /** 读取天气（含当前 + 未来 3 天 + 穿衣建议）；未开启/未设置城市时返回 ok=false 与原因 */
-export async function weatherNow(force = false): Promise<WeatherNow> {
+const pending=new Map<string,Promise<WeatherNow>>()
+export function weatherNow(force=false):Promise<WeatherNow>{
+  const config=getConfig().weather
+  const key=JSON.stringify(config)
+  const existing=pending.get(key)
+  if(existing)return existing
+  const job=fetchWeather(force).finally(()=>pending.delete(key))
+  pending.set(key,job)
+  return job
+}
+async function fetchWeather(force:boolean):Promise<WeatherNow>{
   const cfg = getConfig()
   const w = cfg.weather ?? { enabled: false, city: '' }
   const city = String(w.city ?? '').trim()
@@ -81,7 +91,7 @@ export async function weatherNow(force = false): Promise<WeatherNow> {
     }
   }
   const key = `${lat.toFixed(3)},${lon.toFixed(3)}`
-  if (!force && cache && cache.key === key && Date.now() - cache.at < TTL_MS) {
+  if (!force && cache && cache.key === key && new Date(cache.at).toDateString()===new Date().toDateString() && Date.now() - cache.at < TTL_MS) {
     return { ...cache.data, city, enabled: true }
   }
   const url =
@@ -109,7 +119,7 @@ export async function weatherNow(force = false): Promise<WeatherNow> {
         pop: Number.isFinite(pop) ? Math.max(0, Math.min(100, Math.round(pop))) : 0
       }
     })
-    if (!days.length) throw new Error('没有天气预报数据')
+    if (!days.length||days.some((v,i)=>![d.temperature_2m_min?.[i],d.temperature_2m_max?.[i],d.weather_code?.[i]].every(Number.isFinite))) throw new Error('天气预报不完整')
     const cur = {
       temp: Number(c.temperature_2m),
       feels: Number(c.apparent_temperature),
@@ -118,7 +128,7 @@ export async function weatherNow(force = false): Promise<WeatherNow> {
       humidity: Number(c.relative_humidity_2m),
       wind: Number(c.wind_speed_10m)
     }
-    if (![cur.temp, days[0].max, days[0].min].every(Number.isFinite)) throw new Error('天气数据不完整')
+    if (![c.temperature_2m,c.apparent_temperature,c.weather_code,c.relative_humidity_2m,c.wind_speed_10m].every(Number.isFinite)) throw new Error('天气数据不完整')
     const advice = buildAdvice({ current: cur, today: days[0], tomorrow: days[1] })
     const data: WeatherNow = { ok: true, enabled: true, city, updatedAt: Date.now(), current: cur, days, advice }
     cache = { key, at: Date.now(), data }
@@ -129,7 +139,7 @@ export async function weatherNow(force = false): Promise<WeatherNow> {
       lastFailAudit = msg
       audit('weather:fail', { error: msg })
     }
-    if (cache && cache.key === key) {
+    if (cache && cache.key === key&&Date.now()-cache.at<24*3600000) {
       return { ...cache.data, city, enabled: true, stale: true, error: msg }
     }
     return { ...base, error: `天气获取失败：${msg}` }

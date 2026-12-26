@@ -25,7 +25,7 @@ type Props = {visible:boolean; openTasks:()=>void;target?:string;plan:(id:string
 type Panel = 'task'|'added'|'delete'|'reminder'|null
 
 export function MemoPage({visible,openTasks,target,plan}:Props) {
-  const {snap}=useApp()
+  const {snap,refreshReminders}=useApp()
   const [capturing,capture]=useState(false)
   const [automation,configure]=useState(false)
   const [pending,onlyPending]=useState(false)
@@ -57,16 +57,19 @@ export function MemoPage({visible,openTasks,target,plan}:Props) {
         setLinked(prev=>new Set([...prev,...all.filter(m=>m.capture?.category==='待确认任务'&&!m.capture.candidate).map(m=>m.id)]))
         setNotes(prev=>{
           const ids=new Set(prev.map(m=>m.id))
-          return [...prev,...all.filter(m=>!ids.has(m.id))].sort(order)
+          const alarms=new Map(all.map(m=>[m.id,m.reminder]))
+          return [...prev.map(m=>({...m,reminder:alarms.get(m.id)})),...all.filter(m=>!ids.has(m.id))].sort(order)
         })
+        setDraft(prev=>({...prev,reminder:all.find(m=>m.id===prev.id)?.reminder}))
       }).catch(()=>notify('更新失败，请重试')),160)
     }
     if(visible){
       sync()
       void api.agenda().then(rows=>{if(alive)setLinked(prev=>new Set([...prev,...rows.map(t=>t.memoId??'')]))}).catch(()=>{})
     }
+    const changes=api.onReminders(item=>{if(item?.memoId&&visible)sync()})
     const off=api.onMemoIncoming(sync)
-    return ()=>{alive=false;off();clearTimeout(timer)}
+    return ()=>{alive=false;changes();off();clearTimeout(timer)}
   },[ready,visible])
   useEffect(()=>{
     if(!visible||!target||!ready)return
@@ -185,13 +188,17 @@ export function MemoPage({visible,openTasks,target,plan}:Props) {
     save(next,immediate)
     if(next.archived!==archive)select(rows.find(m=>m.id!==next.id)??blank())
   }
-  function saveReminder(reminder?: MemoReminder) {
-    const next: Memo = { ...draft, reminder, updatedAt: Date.now() }
-    setDraft(next)
-    setNotes(prev => [next, ...prev.filter(m => m.id !== next.id)].sort(order))
-    save(next, true)
-    setPanel(null)
-    notify(reminder ? `已设置提醒：${describeNextAt(reminder.nextAt)} · ${describeRepeat(reminder.repeat, reminder.hm)}` : '已关闭该备忘录的提醒')
+  async function saveReminder(reminder?: MemoReminder) {
+    if(busy||!saved)return
+    setBusy(true)
+    try{
+      const actual=await api.workspace('alarm',{id:draft.id,reminder:reminder??null})
+      const patch=(m:Memo)=>m.id===draft.id?{...m,reminder:actual??undefined}:m
+      setDraft(patch);setNotes(prev=>prev.map(patch));setPanel(null);setError('')
+      void refreshReminders()
+      notify(actual?'下次提醒 · '+describeNextAt(actual.nextAt)+' · '+describeRepeat(actual.repeat):'已关闭该备忘录的提醒')
+    }catch{setError('保存失败，请检查日期与时间后重试。')}
+    finally{setBusy(false)}
   }
   async function remove() {
     setBusy(true)
@@ -261,8 +268,8 @@ export function MemoPage({visible,openTasks,target,plan}:Props) {
             {archive?<><button disabled={busy} onClick={()=>edit({archived:false},true)}>恢复</button>
               <button className="danger" disabled={busy || !!status[draft.id]} onClick={()=>setPanel('delete')}>永久删除</button></>:<>
               <button disabled={!saved||busy} aria-pressed={draft.pinned} onClick={()=>edit({pinned:!draft.pinned},true)}>{draft.pinned?'取消置顶':'置顶'}</button>
-              <button disabled={busy} aria-pressed={!!draft.reminder} onClick={()=>setPanel(panel==='reminder'?null:'reminder')}>
-                {draft.reminder?'⏰ '+describeRepeat(draft.reminder.repeat,draft.reminder.hm):'⏰ 周期提醒'}</button>
+              <button disabled={!saved||busy||!!status[draft.id]} aria-pressed={!!draft.reminder} onClick={()=>{notify('');setPanel(panel==='reminder'?null:'reminder')}}>
+                {draft.reminder?'⏰ '+describeRepeat(draft.reminder.repeat,draft.reminder.hm):'设置提醒'}</button>
               <button disabled={!saved||busy} onClick={()=>edit({archived:true},true)}>归档</button>
               <button className="memo-ai" disabled={!saved||busy||!!status[draft.id]} onClick={()=>plan(draft.id,heading(draft))}>提取安排</button>
               <button className="primary" disabled={!heading(draft)||busy} onClick={()=>{

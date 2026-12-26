@@ -24,7 +24,7 @@ export function candidateDraft(m:Memo,now:Date):AgendaDraft{
   const base=new Date(m.capture?.ts??m.updatedAt)
   const original=m.body.trim()||m.title
   const d=parseWhen(original,base)
-  if(!/今天|今晚|今日|明天|明早|明晚|后天|星期|周|礼拜|分钟后|小时后|\d+[-月/]\d+/.test(original))d.day=dateKey(now)
+  if(!/今天|今晚|今日|明天|明早|明晚|后天|星期|周|礼拜|(?:分钟|小时|天|日|个月|月)\s*以?后|\d+[-月/]\d+/.test(original))d.day=dateKey(now)
   if(!d.hm)d.lead=0
   if(/[。；;\n].+\S/.test(original))d.warning='可能含多个事项，请核对原文并拆分'
   return {...d,memoId:m.id,quote:original.slice(0,400)}

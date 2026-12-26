@@ -73,7 +73,9 @@ export function applyAutoStart(enabled: boolean): AutoStartState {
 
 /** 启动时对齐配置：用户可能已在任务管理器里禁用/删除了启动项，以系统实际状态为准 */
 export function syncAutoStartState(): boolean {
-  const enabled = getAutoStart().enabled
+  const state=getAutoStart()
+  if(!state.supported)return false
+  const enabled = state.enabled
   if (getConfig().autoStart !== enabled) setGeneral({ autoStart: enabled })
   return enabled
 }

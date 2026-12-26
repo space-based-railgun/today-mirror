@@ -1,30 +1,6 @@
-/* 首页简报卡：问候 / 重点关注 / 问今日镜 / 天气 / 通知摘要 */
-.brief{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
-.brief.brief-solo{grid-template-columns:1fr}
-.brief-main{padding:20px 24px;display:flex;flex-direction:column;gap:14px;background:radial-gradient(ellipse at 8% 0%,rgba(34,211,238,.10),transparent 55%),var(--panel)}
-.brief-hi{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-.brief-hi h2{font-size:25px;line-height:1.3;letter-spacing:.5px;font-weight:600;background:linear-gradient(90deg,var(--text),#9fe8f5 60%,#c9b8ff);-webkit-background-clip:text;background-clip:text;color:transparent}
-.brief-hi p{margin-top:5px;font-size:13px;color:var(--dim)}
-.brief-label{font-size:12px;letter-spacing:1.5px;color:var(--faint);margin-bottom:4px}
 .brief-empty{margin:2px 0;font-size:13px;line-height:1.7;color:var(--dim)}
 .brief-warn{display:block;margin-top:6px;font-size:11px;color:var(--warn)}
 
-/* 重点关注 */
-.brief-focus-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;margin-top:6px;background:rgba(8,14,30,.38);border:1px solid transparent;border-radius:10px;color:var(--text);cursor:pointer}
-.brief-focus-row:hover{border-color:var(--border);background:var(--panel-hover)}
-.brief-tag{flex-shrink:0;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--border);letter-spacing:.5px}
-.tone-cyan .brief-tag{color:var(--cyan);border-color:rgba(34,211,238,.35);background:var(--cyan-soft)}
-.tone-violet .brief-tag{color:var(--violet);border-color:rgba(167,139,250,.35);background:var(--violet-soft)}
-.tone-warn .brief-tag{color:var(--warn);border-color:rgba(251,191,36,.35)}
-.tone-bad .brief-tag{color:#fca5a5;border-color:rgba(248,113,113,.35)}
-.brief-focus-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
-
-/* 问今日镜 */
-.brief-ask{display:flex;align-items:center;gap:8px;background:#121a1f;border:1px solid var(--border);border-radius:12px;padding:4px 6px 4px 12px}
-.brief-ask:focus-within{border-color:#79dfba69}
-.brief-spark{color:var(--violet);font-size:14px}
-.brief-ask input{flex:1;min-width:0;border:none;background:transparent;box-shadow:none;padding:8px 4px;font-size:14px}
-.brief-ask button.primary:not(:disabled){background:var(--cyan);color:#132621;font-weight:600}
 .brief-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
 .brief-chip{font-size:12px;padding:5px 11px;border-radius:999px;background:rgba(34,211,238,.07);border:1px solid rgba(34,211,238,.2);color:#a9d9e6;cursor:pointer}
 .brief-chip:hover{background:var(--cyan-soft);color:var(--cyan);border-color:rgba(34,211,238,.45)}
@@ -66,4 +42,23 @@
 .ntf-hist-row time{flex-shrink:0;font-size:11px;color:var(--faint);margin-top:2px}
 .brief-foot{margin-top:16px;font-size:11px;line-height:1.7;color:var(--faint)}
 
-@media(max-width:1100px){.brief{grid-template-columns:1fr}.brief-hi h2{font-size:22px}}
+
+.brief-side{margin-bottom:18px}
+.brief-side.combined{display:grid;grid-template-columns:minmax(0,1.24fr) minmax(0,1fr)}
+.brief-card .card-title{margin-bottom:12px;display:flex;align-items:center;gap:8px}
+.brief-card .wx-days{grid-template-columns:repeat(3,minmax(0,1fr))}
+.brief-card .wx-day{padding:8px 10px;display:grid;grid-template-columns:auto 1fr;gap:6px}
+.brief-card .wx-day em{grid-column:1/-1}
+.brief-card .wx-day strong{text-align:right}
+.brief-card .ntf-row{padding:12px 4px;line-height:1.6;background:transparent}
+.brief-reply{background:#121a1f;padding:12px 16px;border-radius:12px;margin:12px 0 6px}
+.brief-reply p{white-space:pre-line;overflow:auto;max-height:188px;user-select:text}
+.brief-reply .desk-line{margin-top:8px}
+.history-filter{padding:16px 22px 5px;display:flex;gap:12px}
+.history-filter input{min-width:0;flex:1}
+.history-filter button[aria-pressed=true]{color:var(--cyan);background:var(--cyan-soft)}
+.ntf-hist-row .ntf-body :is(strong,small){white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.quick-entry .day-links .ask-switch{color:#c7b6ff}
+.quick-entry .brief-chip{padding:5px 8px;font-size:12px}
+.daylead .day-links{margin-top:4px}
+@media(max-width:1100px){.brief-side.combined{grid-template-columns:1fr}}

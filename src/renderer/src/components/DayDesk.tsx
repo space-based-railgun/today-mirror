@@ -5,21 +5,21 @@ import {asDraft,at,hmOf,parseWhen} from '../../../../shared/agenda'
 import {dateKey,shiftDate,weekStart} from '../../../../shared/usage'
 import {api} from '../api'
 import {useApp} from '../state'
+import {QuickEntry} from './HomeBrief'
 import {origin} from './MemoCapture'
 import '../styles/daydesk.css'
 
-type Props={plan:(r:DeskRequest)=>void;read:(id:string)=>void;assistant:()=>void}
+type Props={plan:(r:DeskRequest)=>void;read:(id:string)=>void;assistant:()=>void;ask:(q:string)=>void}
 const names={today:'今天',tomorrow:'明天',late:'待跟进',pending:'待确认'}
 type Tab=keyof typeof names
 const empty={today:'今天的待办已经清空',tomorrow:'明天还没有安排',late:'没有逾期事项',pending:'没有待确认的任务'}
-export function DayDesk({plan,read,assistant}:Props){
+export function DayDesk({plan,read,assistant,ask}:Props){
   const {snap,refreshReminders}=useApp()
   const [now,tick]=useState(()=>new Date())
   const [tasks,load]=useState<TaskItem[]>([])
   const [pending,receive]=useState<Memo[]>([])
   const [tab,view]=useState<Tab>('today')
   const [ids,pick]=useState<string[]>([])
-  const [text,write]=useState('')
   const [busy,wait]=useState(false)
   const [hint,tell]=useState('')
   const [undo,restore]=useState<TaskItem>()
@@ -84,19 +84,10 @@ export function DayDesk({plan,read,assistant}:Props){
       <h2>{ready?title:'今日安排'}</h2>
       <div className="day-progress">今日完成 {done.length} 项　·　待办 {board.today.length} 项
         {!!late.length&&<button className="jump" onClick={()=>select('late')}>待跟进 {late.length} 项 →</button>}</div>
-      <form onSubmit={e=>{
-        e.preventDefault()
-        if(!text.trim())return
-        plan({drafts:[parseWhen(text.trim(),new Date())],notice:'已识别时间，确认后才加入日程。'})
-      }}>
-        <input maxLength={240} value={text} onChange={e=>write(e.target.value)} aria-label="快速安排" placeholder="例如，明天下午三点参加评审"/>
-        <button className="primary" disabled={!text.trim()}>预览安排</button>
-      </form>
-      <div className="day-links">
+      <QuickEntry ask={ask} plan={text=>plan({drafts:[parseWhen(text,new Date())],notice:'已识别时间，确认后才加入日程。'})}>
         <button className="jump start-review" onClick={()=>open(true)}>写复盘 ↗</button>
         <button className="jump" onClick={assistant}>打开日程 ↗</button>
-        {!!pending.length&&<button className="jump" onClick={()=>select('pending')}>整理新线索 ↗</button>}
-      </div>
+      </QuickEntry>
     </div>
     <div className="daylist">
       <div className="daytabs">{(Object.keys(names) as Tab[]).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>select(k)}>{names[k]} <b>{counts[k].length}</b></button>)}</div>

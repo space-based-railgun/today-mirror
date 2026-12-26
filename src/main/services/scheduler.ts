@@ -3,7 +3,7 @@ import { audit } from './audit'
 import { expireTodayAuths, getConfig, todayStr } from './config'
 import { hmCompare } from './time'
 import { generateReport, reportExists, generateWeeklyReport } from './report'
-import { runDailyCleanup, summarizeDay, countRawEvents, getSummaryRows, getReport, openTaskTitles, getPlan, listTasks, markTaskNotified, listMemos, updateMemoReminder, futureTasks } from './store'
+import { runDailyCleanup, summarizeDay, countRawEvents, getSummaryRows, getReport, openTaskTitles, getPlan, listTasks, markTaskNotified, dueMemoAlarms, updateMemoReminder, futureTasks } from './store'
 import { describeRepeat, nextOccurrence } from '../../../shared/recurrence'
 import { shiftDate } from '../../../shared/usage'
 import { updateProfileDay } from './profile'
@@ -223,7 +223,7 @@ function tick(onDayChange: () => void): void {
     setTaskRemind(t.id, `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)
   }
 
-  // 休眠或退出后，在 24 小时内补发。按任务单独确认送达。
+  // 休眠或退出后，在 7 天内补发。按任务单独确认送达。
   const due = pendingAlerts()
   for (const t of due) {
     const starts=new Date(t.day+'T'+t.remindAt+':00').getTime()
@@ -290,14 +290,14 @@ function tick(onDayChange: () => void): void {
 function memoRemindersTick(): void {
   const now = Date.now()
   let memos
-  try { memos = listMemos() } catch { return }
+  try { memos = dueMemoAlarms(now) } catch { return }
   for (const m of memos) {
     const r = m.reminder
-    if (!r || m.archived) continue
+    if (!r) continue
     const target = r.snoozeUntil ?? r.nextAt
     if (!Number.isFinite(target) || target > now) continue
     const title = m.title.trim() || m.body.trim().split('\n', 1)[0].slice(0, 60) || '备忘录'
-    reminders.push({
+    const sent=reminders.push({
       kind: 'memo',
       memoId: m.id,
       level: r.level ?? 'important',
@@ -305,6 +305,7 @@ function memoRemindersTick(): void {
       body: m.body.trim().slice(0, 300) || title,
       solutions: [describeRepeat(r.repeat, r.hm)]
     })
+    if(!sent)continue
     const anchor = r.repeat.kind === 'daily' ? r.repeat.anchor : undefined
     const nextAt = r.repeat.kind === 'none' ? 0 : (nextOccurrence(r.repeat, new Date(now), r.hm, anchor) ?? 0)
     updateMemoReminder(m.id, nextAt ? { ...r, nextAt, snoozeUntil: undefined } : null)

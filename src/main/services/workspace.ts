@@ -5,7 +5,7 @@ import path from 'node:path'
 import {mkdir,realpath,stat,writeFile} from 'node:fs/promises'
 import {stepNames,type ActionStep,type Routine,type Prepared,type Receipt,type RequestKey,type Fact} from '../../../shared/workspace'
 import {dateKey,shiftDate} from '../../../shared/usage'
-import {listMemos,listTasks,agendaTasks,records,putRecord,removeRecord} from './store'
+import {setMemoAlarm,snoozeMemoAlarm,listMemos,listTasks,agendaTasks,records,putRecord,removeRecord} from './store'
 import {startMemoModel} from './memoAI'
 import {local} from './localReply'
 import {remember,recall,privateText} from './memory'
@@ -174,6 +174,8 @@ async function digest(body:string){
 export async function workspace(win:BrowserWindow,key:RequestKey,input:any){
   switch(key){
     case 'digest':return digest(input)
+    case 'alarm':return setMemoAlarm(input.id,input.reminder)
+    case 'later':return snoozeMemoAlarm(input.id,input.minutes)
     case 'pending':return listMemos().filter(m=>!m.archived&&m.capture?.candidate)
     case 'capture':return manageCapture(input)
     case 'facts':return records<Fact>('fact')

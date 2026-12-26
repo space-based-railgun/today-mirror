@@ -29,12 +29,7 @@ function Entry({item,onDismiss,go,tasks,openMemo}:{item:ReminderItem}&Omit<Props
       if(item.taskId){
         if(!await api.snooze(item.taskId,minutes))setNotice('任务已变更，请查看日程。')
       }else if(item.memoId){
-        const list=await api.memosList()
-        const memo=list.find(m=>m.id===item.memoId)
-        if(memo?.reminder){
-          await api.memosSave({...memo,reminder:{...memo.reminder,snoozeUntil:Date.now()+minutes*60000}},true)
-          await api.dismissReminder(item.id)
-        }else setNotice('该备忘录已取消提醒。')
+        if(!await api.workspace('later',{id:item.id,minutes}))setNotice('该提醒已变更，或下次提醒早于所选时间。')
       }
       setSnoozeMenu(false)
       await refreshReminders()

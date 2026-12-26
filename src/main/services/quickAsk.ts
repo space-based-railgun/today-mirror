@@ -1,5 +1,7 @@
 // 规则版速答：没有 Ollama 本地模型时「问今日镜」的兜底（完全基于本机数据，模板生成，不联网）
 import type { TaskItem } from '../../../shared/types'
+import {dailyBoard} from '../../../shared/brief'
+import {describeNextAt} from '../../../shared/recurrence'
 import { agendaTasks, listMemos } from './store'
 import { reminders } from './reminders'
 import { usageReport } from './usage'
@@ -15,18 +17,18 @@ function fmtTask(t: TaskItem, today: string): string {
 }
 
 function sumTasks(today: string): string {
-  const open = agendaTasks().filter((t) => t.status === 'open')
-  const nowHm = hmNow(new Date())
-  const pending = open
-    .filter((t) => t.day === today && (!t.remindAt || t.remindAt >= nowHm))
-    .sort((a, b) => (a.remindAt ?? '99').localeCompare(b.remindAt ?? '99'))
-  const late = open.filter((t) => t.day < today)
+  const open = agendaTasks().filter(t=>t.status==='open')
+  const board=dailyBoard(open,new Date())
+  const pending=board.today
+  const late=board.late.filter(t=>t.day!==today)
   const parts: string[] = []
   if (pending.length) {
     parts.push(`今天还有 ${pending.length} 项没做：\n` + pending.slice(0, 8).map((t) => fmtTask(t, today)).join('\n'))
   } else {
-    parts.push('今天的待办都已经处理完了。')
+    parts.push('今天没有未完成的安排。')
   }
+  const overdue=board.late.filter(t=>t.day===today)
+  if(overdue.length)parts.push('其中 '+overdue.length+' 项已经过点，仍待确认完成。')
   if (late.length) {
     parts.push(`另有 ${late.length} 项已逾期：\n` + late.slice(0, 4).map((t) => fmtTask(t, today)).join('\n') + '\n可在「今日安排」里改期或重新找空档。')
   }
@@ -91,17 +93,20 @@ async function sumWeather(): Promise<string> {
     .slice(0, 2)
     .map(
       (d, i) =>
-        `${i === 0 ? '今天' : '明天'}${d.text} ${Math.round(d.min)}~${Math.round(d.max)}℃${d.pop ? `（降水 ${d.pop}%）` : ''}`
+        `${w.stale?d.date:i === 0 ? '今天' : '明天'}${d.text} ${Math.round(d.min)}~${Math.round(d.max)}℃${d.pop ? `（降水 ${d.pop}%）` : ''}`
     )
     .join('，')
-  return `${w.city}：当前 ${Math.round(w.current.temp)}℃ ${w.current.text}，体感 ${Math.round(w.current.feels)}℃，湿度 ${Math.round(w.current.humidity)}%。\n${days}。\n${w.advice}。`
+  return (w.stale?'缓存天气，更新于 '+new Date(w.updatedAt).toLocaleString('zh-CN')+'。':'')+`${w.city}：当前 ${Math.round(w.current.temp)}℃ ${w.current.text}，体感 ${Math.round(w.current.feels)}℃，湿度 ${Math.round(w.current.humidity)}%。\n${days}。\n${w.advice}。`
 }
 
 function sumReminders(): string {
+  const planned=listMemos().filter(m=>!m.archived&&m.reminder)
+    .map(m=>({title:m.title||'未命名备忘录',ts:m.reminder!.snoozeUntil??m.reminder!.nextAt})).sort((a,b)=>a.ts-b.ts)
+  const prefix=planned.length?'接下来的备忘录提醒\n'+planned.slice(0,5).map(r=>'· '+describeNextAt(r.ts)+' '+r.title).join('\n')+'\n':''
   const list = reminders.list()
-  if (!list.length) return '当前没有待处理的提醒。'
+  if (!list.length) return prefix||'当前没有待处理的提醒。'
   return (
-    `当前有 ${list.length} 条提醒：\n` +
+    prefix+`当前有 ${list.length} 条提醒：\n` +
     list
       .slice(0, 5)
       .map((r) => {
@@ -149,7 +154,15 @@ export async function quickAsk(raw: string): Promise<string> {
   if (!q) return '可以问我：今天还有什么没做、明天有什么安排、今天专注了多久、最近有什么通知、今天天气怎么样。'
   let answer: string
   if (/天气|气温|穿什么|下雨|下雪|冷不冷|温度|带伞/.test(q)) answer = await sumWeather()
-  else if (/通知|摘要/.test(q)) answer = sumNotify()
+  else if (/冲突|重叠|撞期/.test(q)){
+    const board=dailyBoard(agendaTasks(),new Date())
+    const rows=[...board.today,...board.tomorrow].filter(t=>board.conflicts.has(t.id)&&(!q.includes('明天')||t.day!==today))
+    answer=rows.length?'以下安排存在时间重叠\n'+rows.map(t=>fmtTask(t,today)).join('\n'):'所查的今明日安排没有时间重叠。'
+  }else if (/待确认|任务线索/.test(q)){
+    const rows=listMemos().filter(m=>!m.archived&&m.capture?.candidate)
+    answer=rows.length?'有 '+rows.length+' 条任务线索待确认\n'+rows.slice(0,6).map(m=>'· '+m.title).join('\n'):'暂无待确认任务。'
+  }else if (/备忘.*提醒|提醒.*备忘/.test(q))answer=sumReminders()
+  else if (/通知/.test(q)) answer = sumNotify()
   else if (/昨天|昨日/.test(q) || (/专注|活跃|多久|做了什么|干了什么|忙什么|用了.*(电脑|多久)/.test(q) && !/任务|待办|没做/.test(q))) {
     answer = sumUsage(q, today)
   } else if (/明天|明日/.test(q)) answer = sumTomorrow(today)
@@ -157,5 +170,5 @@ export async function quickAsk(raw: string): Promise<string> {
   else if (/提醒/.test(q)) answer = sumReminders()
   else if (/笔记|备忘|记录|收录/.test(q)) answer = sumMemos()
   else answer = overview(today)
-  return answer + '\n\n（本机规则速答 · 开启 Ollama 本地模型后可自然语言追问）'
+  return answer
 }

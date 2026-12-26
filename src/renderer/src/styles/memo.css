@@ -76,3 +76,8 @@
 .memo-reminder-actions {display:flex;gap:8px}
 @media(max-height:760px){.rail {gap:12px;padding-block:18px}.rail nav button{min-height:40px}.rail-tools{padding-top:12px}}
 @media(max-width:1160px){.memo-layout{gap:12px}.memo-layout .memo-paper{padding:16px 20px}.memo-actions button{padding:6px 10px}}
+.alarm-preview{font-size:12px;color:var(--dim);margin-top:12px;line-height:1.6}
+.memo-reminder-sub input[type=date]{color-scheme:dark}
+.memo-reminder-sub.weekdays button[aria-pressed=true]{background:var(--cyan-soft);color:var(--cyan)}
+.memo-actions{flex-wrap:wrap}
+.memo-reminder-panel{max-height:46vh;overflow:auto}

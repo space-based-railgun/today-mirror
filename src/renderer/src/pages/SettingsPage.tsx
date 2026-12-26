@@ -129,6 +129,7 @@ export function SettingsPage() {
       weather: { enabled: cfg.weather?.enabled ?? false, city: geo.name ?? name, lat: geo.lat, lon: geo.lon }
     })
     await refresh()
+    if(!cfg.weather?.enabled){setWeatherHint('已保存城市，开启天气后更新预报。');return}
     const w = await api.weatherNow(true)
     setWeatherHint(
       w.ok && w.current
@@ -331,7 +332,7 @@ export function SettingsPage() {
             <datalist id="brief-city-presets">{CITY_PRESETS.map((c) => <option key={c.name} value={c.name} />)}</datalist>
             <button onClick={() => void saveCity()}>保存城市</button>
             <span className="hint">
-              首页简报显示当前/今天/明天天气与穿衣建议；仅将城市名与坐标发往 Open-Meteo 获取天气，不含任何本机数据，内存缓存 30 分钟。{weatherHint && ` · ${weatherHint}`}
+              首页显示三天预报与穿衣建议。选择预设以外的城市时会联网查询地名，打开天气后向 Open-Meteo 发送坐标。缓存 30 分钟。{weatherHint && ` · ${weatherHint}`}
             </span>
           </div>
         </div>

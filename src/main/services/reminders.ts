@@ -170,7 +170,7 @@ class ReminderService {
     const now = Date.now()
     const level: ReminderLevel = r.level ?? DEFAULT_LEVEL[r.kind] ?? 'normal'
     // 桌宠气泡：独立于应用内卡片去重（气泡按 petBridge 自己的类型冷却），不受免打扰限制
-    if(!r.taskId||!isDndNow())petNotify({ kind: r.kind, title: r.title, body: r.solutions?.[0] ?? r.body })
+    if(!isDndNow()&&!r.memoId)petNotify({ kind: r.kind, title: r.title, body: r.solutions?.[0] ?? r.body })
     const cKey = r.memoId ? `memo:${r.memoId}` : r.kind
     if ((this.cooldownUntil[cKey] ?? 0) > now) return false
     // 当日同类同标题去重（跨重启也生效）；周期备忘录与任务提醒按各自 id 放行
@@ -182,13 +182,13 @@ class ReminderService {
     this.cooldownUntil[cKey] = now + COOLDOWN_MIN[r.kind] * 60_000
     const item: ReminderItem = { id: randomUUID(), ts: now, level, ...r }
     insertReminder(item)
-    audit('reminder:push', { kind: item.kind, level: item.level, title: item.title })
+    audit('reminder:push', { kind: item.kind, level: item.level, title: item.memoId?'备忘录提醒':item.title })
     if (!isDndNow()) {
       try {
         if (Notification.isSupported()) {
           const n = new Notification({
-            title: `${level === 'urgent' ? '⏰ ' : ''}今日镜 · ${item.title}`,
-            body: item.taskId || item.memoId ? item.body : item.solutions?.[0] ?? item.body,
+            title: item.memoId?'今日镜 · 备忘录提醒':`${level === 'urgent' ? '⏰ ' : ''}今日镜 · ${item.title}`,
+            body: item.memoId?'有一条备忘录到达提醒时间，打开今日镜查看。':item.taskId ? item.body : item.solutions?.[0] ?? item.body,
             // 普通提示静默；重要以上响铃且设为 critical，Windows 上显示更久、更不易被折叠
             silent: level === 'normal',
             urgency: level === 'urgent' ? 'critical' : 'normal'

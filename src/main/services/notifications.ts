@@ -7,12 +7,12 @@ import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { getConfig, privacyState, todayStr } from './config'
 import { audit } from './audit'
+import {isAppExcluded,isClipboardExcluded,isTitleExcluded} from './sensors/exclusions'
 import { maskSensitive } from './sanitize'
 import { dayBounds } from './time'
 import {
   insertNotifications,
   listNotifications,
-  countNotificationsSince,
   pruneNotifications,
   type NotifRowInput
 } from './store'
@@ -125,12 +125,23 @@ interface NotifyState {
 
 const state: NotifyState = { lastSync: 0, lastAdded: 0, lastError: '', available: false, lastErrorAudited: '' }
 let busy = false
+let suspended=false,locked=false
+export function notificationSession(change:{locked?:boolean;sleeping?:boolean}){
+  locked=change.locked??locked
+  suspended=change.sleeping??suspended
+}
+export function filteredNotice(app:string,title:string,body:string){
+  const text=title+'\n'+body
+  return isAppExcluded(app)||isTitleExcluded(text)||isClipboardExcluded(text)||maskSensitive(text)!==text||
+    /验证码|校验码|动态码|一次性密码|取款码|授权码|口令|密钥|\b(?:otp|verification code|security code|one.time code|login code|passcode|password|token)\b/i.test(text)
+}
 
 /**
  * 扫描 Windows 通知数据库副本，提取最近 7 天通知。
  * force=true 时用于设置页「立即扫描」（仍要求总开关处于采集运行中）。
  */
 export function syncNotifications(force = false): { added: number; scanned: number; error?: string } {
+  pruneNotifications(Date.now()-RETENTION_MS)
   const cfg = getConfig()
   if (!cfg.notifyWatch?.enabled) {
     if (force) {
@@ -139,8 +150,8 @@ export function syncNotifications(force = false): { added: number; scanned: numb
     }
     return { added: 0, scanned: 0 }
   }
-  if (privacyState() !== 'on') {
-    const msg = '采集已暂停或总开关关闭，未读取通知'
+  if (privacyState() !== 'on'||locked||suspended) {
+    const msg = '当前处于锁屏、暂停或关闭状态，未读取通知'
     if (force) {
       state.lastError = msg
       return { added: 0, scanned: 0, error: msg }
@@ -203,7 +214,7 @@ export function syncNotifications(force = false): { added: number; scanned: numb
           const rawBody = texts.slice(1).join(' · ').slice(0, 400)
           if (!rawTitle && !rawBody) continue
           // 命中敏感模式整条跳过：通知里常见的验证码/卡号/令牌不留存
-          if (maskSensitive(rawTitle) !== rawTitle || maskSensitive(rawBody) !== rawBody) {
+          if (isAppExcluded(handler)||filteredNotice(friendlyApp(handler),texts[0],texts.slice(1).join(' '))) {
             skippedSensitive++
             continue
           }
@@ -222,7 +233,7 @@ export function syncNotifications(force = false): { added: number; scanned: numb
           if (rows.length >= 300) break
         }
         added = insertNotifications(rows)
-        pruneNotifications(Date.now() - RETENTION_MS)
+
       } finally {
         ndb.close()
       }
@@ -250,6 +261,7 @@ export function syncNotifications(force = false): { added: number; scanned: numb
 
 /** 首页与「历史」所需的摘要数据 */
 export function getNotifyDigest(): NotifDigest {
+  pruneNotifications(Date.now()-RETENTION_MS)
   const cfg = getConfig()
   const enabled = !!cfg.notifyWatch?.enabled
   if (!enabled) {
@@ -264,9 +276,9 @@ export function getNotifyDigest(): NotifDigest {
     }
   }
   const [start, end] = dayBounds(todayStr())
-  const items = listNotifications(80)
-  const todayCount = countNotificationsSince(start, end)
-  const total = countNotificationsSince(0, 8.64e15)
+  const items = listNotifications(300).filter(n=>n.ts>=Date.now()-RETENTION_MS&&!filteredNotice(n.app,n.title,n.body))
+  const todayCount = items.filter(n=>n.ts>=start&&n.ts<end).length
+  const total = items.length
   const todays = items.filter((n) => n.ts >= start && n.ts < end)
   const ordered = [
     ...todays.filter((n) => n.important).sort((a, b) => b.ts - a.ts),

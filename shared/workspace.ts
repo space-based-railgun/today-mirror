@@ -18,6 +18,8 @@ export type Receipt={label:string;ok:boolean;message:string}[]
 export type WorkspaceCommands={
   capture:['status'|'scan'|'enable'|'rotate'|'disable',{enabled:boolean;url:string;key?:string;error?:string;running:boolean;last:number;message:string;sources:string[]}]
   digest:[string,string]
+  alarm:[{id:string;reminder:import('./types').MemoReminder|null},import('./types').MemoReminder|null]
+  later:[{id:string;minutes:number},boolean]
   pending:[undefined,import('./types').Memo[]]
   facts:[undefined,Fact[]]
   remember:[Fact,Fact]

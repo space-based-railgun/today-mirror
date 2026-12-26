@@ -9,6 +9,7 @@ import { encryptField, decryptField } from './crypto'
 import { sanitizeText } from './sanitize'
 import type { Memo, MemoReminder } from '../../../shared/types'
 import type { AgendaDraft, TaskItem } from '../../../shared/types'
+import {firstOccurrence} from '../../../shared/recurrence'
 import { at, sameTitle, validate } from '../../../shared/agenda'
 import { dateKey, shiftDate } from '../../../shared/usage'
 import type { UnifiedEvent, ReportData, ProfileData, HotspotSnapshot, ReminderItem, SourceType, PowerSample, EnergyToday, NotifItem } from '../../../shared/types'
@@ -212,6 +213,7 @@ export function openStore(userDataDir: string): void {
   if (!db.prepare('PRAGMA table_info(reminders)').all().some(r=>r.name==='level')) db.exec("ALTER TABLE reminders ADD COLUMN level TEXT NOT NULL DEFAULT 'normal'")
   if (!db.prepare('PRAGMA table_info(reminders)').all().some(r=>r.name==='memo_id')) db.exec('ALTER TABLE reminders ADD COLUMN memo_id TEXT')
   if (!db.prepare('PRAGMA table_info(memos)').all().some(r=>r.name==='reminder_json')) db.exec('ALTER TABLE memos ADD COLUMN reminder_json TEXT')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_active_memo_alarm ON memos(archived) WHERE reminder_json IS NOT NULL')
   db.exec('CREATE INDEX IF NOT EXISTS idx_rem_task ON reminders(task_id) WHERE task_id IS NOT NULL')
   try {
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_external
@@ -613,7 +615,7 @@ export function insertReminder(r: ReminderItem): void {
   if (!db) return
   db.prepare(
     'INSERT OR IGNORE INTO reminders (id, ts, kind, title, body, solutions, task_id, level, memo_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(r.id, r.ts, r.kind, r.title, r.taskId||r.memoId||r.title==='晨间简报' ? encryptField(r.body) : r.body,
+  ).run(r.id, r.ts, r.kind, r.memoId?encryptField(r.title):r.title, r.taskId||r.memoId||r.title==='晨间简报' ? encryptField(r.body) : r.body,
     r.solutions ? JSON.stringify(r.solutions) : null, r.taskId ?? null, r.level ?? 'normal', r.memoId ?? null)
 }
 
@@ -627,7 +629,7 @@ export function listReminders(limit = 30): ReminderItem[] {
     ts: Number(r.ts),
     kind: r.kind as ReminderItem['kind'],
     level: (r.level ?? 'normal') as ReminderItem['level'],
-    title: r.title,
+    title: r.memo_id?decryptField(r.title):r.title,
     taskId:r.task_id ?? undefined,
     memoId:r.memo_id ?? undefined,
     body: r.task_id||r.memo_id||r.title==='晨间简报' ? decryptField(r.body) : r.body,
@@ -690,8 +692,9 @@ function commitMemo(id: string): void {
     db.prepare(`INSERT INTO memos (id, content_enc, updated_at, pinned, archived, reminder_json)
       VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET
       content_enc=excluded.content_enc, updated_at=excluded.updated_at,
-      pinned=excluded.pinned, archived=excluded.archived, reminder_json=excluded.reminder_json`)
+      pinned=excluded.pinned, archived=excluded.archived`)
       .run(id, content, updatedAt, Number(pinned), Number(archived), reminderJson)
+    if(archived)db.prepare('UPDATE reminders SET dismissed=1 WHERE memo_id=?').run(id)
     work.resolve()
   } catch (e) {
     work.reject(e)
@@ -748,12 +751,57 @@ export function listMemos(): Memo[] {
 /** 调度器推进周期提醒的下次触发时间，不改变备忘录内容与更新时间 */
 export function updateMemoReminder(id: string, reminder: MemoReminder | null): boolean {
   if (!db || typeof id !== 'string') return false
-  flushMemos()
-  const pending = edits.get(id)
-  if (pending) pending.value = { ...pending.value, reminder: reminder ?? undefined }
+  commitMemo(id)
   return db.prepare('UPDATE memos SET reminder_json = ? WHERE id = ?').run(
     reminder ? JSON.stringify(reminder) : null, id
   ).changes === 1
+}
+
+// Only decrypt notes whose alarm is due. Editing note text never rewinds the scheduler.
+export function dueMemoAlarms(now:number){
+  if(!db)return []
+  const rows=db.prepare(`SELECT id,reminder_json,content_enc FROM memos
+    WHERE archived=0 AND reminder_json IS NOT NULL AND
+    CASE WHEN json_valid(reminder_json) THEN
+      coalesce(json_extract(reminder_json,'$.snoozeUntil'),json_extract(reminder_json,'$.nextAt'))<=? ELSE 0 END`).all(now)
+  return rows.flatMap(r=>{
+    try{
+      const reminder=JSON.parse(String(r.reminder_json)) as MemoReminder
+      const {title,body}=JSON.parse(decryptField(String(r.content_enc)))
+      if(!reminder.repeat||typeof title!=='string'||typeof body!=='string')return []
+      return [{id:String(r.id),reminder,title,body}]
+    }catch{return []}
+  })
+}
+
+export function setMemoAlarm(id:string,r:MemoReminder|null){
+  if(!db||typeof id!=='string')throw Error('备忘录不存在')
+  commitMemo(id)
+  if(!db.prepare('SELECT 1 FROM memos WHERE id=? AND archived=0').get(id))throw Error('备忘录已归档或删除')
+  let next:MemoReminder|null=null
+  if(r){
+    const nextAt=firstOccurrence(r.repeat,r.hm)
+    if(!nextAt||nextAt!==r.nextAt||!['normal','important','urgent'].includes(r.level??'important'))throw Error('请检查下次提醒时间')
+    next={hm:r.hm,repeat:r.repeat,level:r.level,nextAt}
+  }
+  updateMemoReminder(id,next)
+  db.prepare('UPDATE reminders SET dismissed=1 WHERE memo_id=?').run(id)
+  return next
+}
+
+export function snoozeMemoAlarm(alert:string,minutes:number,now=Date.now()){
+  if(!db||typeof alert!=='string'||!Number.isInteger(minutes)||minutes<1||minutes>2880)return false
+  const row=db.prepare(`SELECT m.id,m.reminder_json,r.level FROM reminders r JOIN memos m ON m.id=r.memo_id
+    WHERE r.id=? AND r.dismissed=0 AND m.archived=0 AND r.kind='memo'`).get(alert)
+  if(!row)return false
+  const when=now+minutes*60000, day=new Date(when)
+  const r:MemoReminder=row.reminder_json?JSON.parse(String(row.reminder_json)):{
+    hm:day.toTimeString().slice(0,5),repeat:{kind:'none',date:dateKey(day)},level:row.level,nextAt:when
+  }
+  if(r.nextAt<when&&r.repeat.kind!=='none')return false
+  if(!updateMemoReminder(String(row.id),{...r,snoozeUntil:when}))return false
+  dismissReminder(alert)
+  return true
 }
 
 export function deleteMemo(id: string): boolean {
@@ -977,7 +1025,7 @@ export function futureTasks(fromDay: string, toDay: string): TaskItem[] {
 
 export function snoozeTask(id:number, minutes=15){
   if(!db)return false
-  const delay=Math.max(1,Math.min(1440,Math.round(Number(minutes)||15)))*60000
+  const delay=Math.max(1,Math.min(2880,Math.round(Number(minutes)||15)))*60000
   const changed=db.prepare("UPDATE tasks SET snooze_at=?,notified_day=NULL WHERE id=? AND status='open' AND notified_day=day").run(Date.now()+delay,id)
   if(changed.changes)db.prepare('UPDATE reminders SET dismissed=1 WHERE task_id=?').run(id)
   return changed.changes===1

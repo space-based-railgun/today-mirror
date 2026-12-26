@@ -491,12 +491,12 @@ export type AssistantReply = {
 
 /** 重复规则：对标滴答清单 / Things 3 的周期提醒 */
 export type RepeatRule =
-  | { kind: 'none' }
+  | { kind: 'none'; date?: string }
   | { kind: 'daily'; interval: number; anchor?: string } // 每 N 天（anchor=起始日 YYYY-MM-DD）
-  | { kind: 'weekdays' }                          // 每个工作日
-  | { kind: 'weekly'; days: number[] }            // 0=周日 … 6=周六
-  | { kind: 'monthly'; day: number | 'last' }     // 每月几号 / 最后一天
-  | { kind: 'yearly'; month: number; day: number }
+  | { kind: 'weekdays'; anchor?: string }
+  | { kind: 'weekly'; days: number[]; anchor?: string }
+  | { kind: 'monthly'; day: number | 'last'; anchor?: string }
+  | { kind: 'yearly'; month: number; day: number; anchor?: string }
 
 export interface MemoReminder {
   /** 提醒时刻 HH:mm（本地时间） */
@@ -787,4 +787,4 @@ export function defaultConfig(): AppConfig {
   }
 }
 
-export const APP_VERSION = '0.1.0'
+export const APP_VERSION = '0.2.0'

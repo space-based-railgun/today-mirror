@@ -1,6 +1,6 @@
 // 首页简报卡：问候 + 此刻重点关注 + 问今日镜（含推荐问句）+ 天气 + 通知摘要与历史
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import type { NotifDigest, NotifItem, TaskItem, WeatherNow } from '../../../../shared/types'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import type { NotifDigest, NotifItem, WeatherNow } from '../../../../shared/types'
 import { dateKey, shiftDate } from '../../../../shared/usage'
 import { hmOf } from '../../../../shared/agenda'
 import { api } from '../api'
@@ -11,53 +11,63 @@ import '../styles/brief.css'
 const QUESTION_CHIPS = ['今天还有什么没做？', '明天有什么安排？', '我今天专注了多久？', '最近有什么通知？']
 const WEATHER_CHIP = '今天天气怎么样？'
 
-function greetingText(nick?: string): string {
+export function greetingText(nick?: string): string {
   const h = new Date().getHours()
   const g = h < 5 ? '夜深了' : h < 11 ? '早上好' : h < 13 ? '中午好' : h < 18 ? '下午好' : '晚上好'
   const n = nick?.trim()
   return n ? `${g}，${n}` : g
 }
 
-interface FocusItem {
-  key: string
-  tag: string
-  tone: 'cyan' | 'violet' | 'warn' | 'bad'
-  text: string
-  onClick: () => void
+export function QuickEntry({plan,ask,children}:{plan:(text:string)=>void;ask:(q:string)=>void;children:ReactNode}){
+  const {snap}=useApp()
+  const [mode,choose]=useState<'plan'|'ask'>('plan')
+  const [text,write]=useState({ask:'',plan:''})
+  const [answer,show]=useState('')
+  const [busy,wait]=useState(false)
+  const [last,remember]=useState('')
+  const chips=QUESTION_CHIPS.slice(0,3)
+  chips.push('有哪些时间冲突？','有待确认任务吗？')
+  if(snap?.config.notifyWatch?.enabled)chips.push(QUESTION_CHIPS[3])
+  if(snap?.config.weather?.enabled)chips.push(WEATHER_CHIP)
+  async function query(q:string){
+    if(busy||!q.trim())return
+    wait(true);show('');remember(q)
+    try{show(await api.quickAsk(q))}
+    catch{show('读取失败，请重试。')}
+    finally{wait(false)}
+  }
+  function submit(e:FormEvent){
+    e.preventDefault()
+    const q=text[mode].trim()
+    if(q)mode==='ask'?void query(q):plan(q)
+  }
+  return <div className="quick-entry">
+    <form onSubmit={submit}>
+      <input maxLength={mode==='plan'?240:200} value={text[mode]} onChange={e=>write({...text,[mode]:e.target.value})}
+        aria-label={mode==='plan'?'快速安排':'问今日镜'} placeholder={mode==='plan'?'明天下午三点参加评审':'今天还有什么没做？'}/>
+      <button className="primary" disabled={!text[mode].trim()||busy}>{mode==='plan'?'预览安排':'提问'}</button>
+    </form>
+    <div className="day-links">
+      <button className="jump ask-switch" onClick={()=>choose(mode==='plan'?'ask':'plan')}>{mode==='plan'?'✦ 问今日镜':'返回安排'}</button>
+      {children}
+    </div>
+    {mode==='ask'&&<><div className="brief-chips">{chips.map(q=><button className="brief-chip" disabled={busy} key={q} onClick={()=>void query(q)}>{q}</button>)}</div>
+      {(busy||answer)&&<div className="brief-reply" role="status"><strong>{last}</strong>
+        <p>{busy?'正在读取…':answer}</p>
+        {!busy&&<div className="desk-line"><small>本机速答</small>
+          {snap?.config.ai?.enabled&&<button className="jump" onClick={()=>ask(last)}>在问答中深入分析 →</button>}
+          <button className="jump" onClick={()=>show('')}>收起</button></div>}</div>}</>}
+  </div>
 }
-
-export function HomeBrief({ go, ask }: { go: (v: ViewKey) => void; ask: (q: string) => void }) {
-  const { snap, reminders } = useApp()
-  const [tasks, setTasks] = useState<TaskItem[]>([])
+export function HomeBrief({go}:{go:(v:ViewKey)=>void}){
+  const {snap}=useApp()
   const [digest, setDigest] = useState<NotifDigest | null>(null)
   const [weather, setWeather] = useState<WeatherNow | null>(null)
-  const [now, setNow] = useState(() => new Date())
-  const [text, setText] = useState('')
   const [history, setHistory] = useState(false)
+  const [refreshing,spin]=useState(false)
   const [busy, setBusy] = useState(false)
   const notifyOn = !!snap?.config.notifyWatch?.enabled
   const weatherOn = !!snap?.config.weather?.enabled
-
-  // 任务（未完成全部 + 近 7 天已完成）：30 秒轮询 + 任务变更事件
-  useEffect(() => {
-    let alive = true
-    const pull = () => {
-      if (document.hidden) return
-      void api.agenda().then((list) => { if (alive) setTasks(list) }).catch(() => {})
-    }
-    pull()
-    window.addEventListener('agenda-change', pull)
-    document.addEventListener('visibilitychange', pull)
-    const id = setInterval(pull, 30000)
-    const tick = setInterval(() => setNow(new Date()), 60000)
-    return () => {
-      alive = false
-      window.removeEventListener('agenda-change', pull)
-      document.removeEventListener('visibilitychange', pull)
-      clearInterval(id)
-      clearInterval(tick)
-    }
-  }, [])
 
   // 通知摘要：仅在开启时轮询
   useEffect(() => {
@@ -93,93 +103,7 @@ export function HomeBrief({ go, ask }: { go: (v: ViewKey) => void; ask: (q: stri
       document.removeEventListener('visibilitychange', pull)
       clearInterval(id)
     }
-  }, [weatherOn])
-
-  const today = dateKey(now)
-  const nowHm = hmOf(now)
-  const open = tasks.filter((t) => t.status === 'open')
-  const todays = open.filter((t) => t.day === today)
-  const upcoming = todays
-    .filter((t) => t.remindAt && t.remindAt >= nowHm)
-    .sort((a, b) => (a.remindAt ?? '').localeCompare(b.remindAt ?? ''))
-  const backlog = todays.filter((t) => !t.remindAt || t.remindAt < nowHm)
-  const late = open.filter((t) => t.day < today)
-  const tomorrow = shiftDate(today, 1)
-  const tm = open
-    .filter((t) => t.day === tomorrow)
-    .sort((a, b) => (a.remindAt ?? '').localeCompare(b.remindAt ?? ''))
-
-  const focusDesk = () => {
-    document.querySelector('.daydesk')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }
-
-  const focus: FocusItem[] = []
-  if (late.length) {
-    focus.push({
-      key: 'late',
-      tag: '逾期',
-      tone: 'bad',
-      text: `${late.length} 项未完成：${late[0].title}${late.length > 1 ? ' 等' : ''}`,
-      onClick: focusDesk
-    })
-  }
-  if (upcoming.length) {
-    focus.push({
-      key: 'next',
-      tag: '待办',
-      tone: 'cyan',
-      text: `${upcoming[0].remindAt} ${upcoming[0].title}`,
-      onClick: focusDesk
-    })
-  } else if (backlog.length) {
-    focus.push({
-      key: 'backlog',
-      tag: '待办',
-      tone: 'cyan',
-      text: `今天还有 ${backlog.length} 项没做：${backlog[0].title}${backlog.length > 1 ? ' 等' : ''}`,
-      onClick: focusDesk
-    })
-  }
-  if (tm.length) {
-    focus.push({
-      key: 'tm',
-      tag: '明日',
-      tone: 'violet',
-      text: `明天 ${tm[0].remindAt ?? '待定'} ${tm[0].title}${tm.length > 1 ? ` 等 ${tm.length} 项` : ''}`,
-      onClick: focusDesk
-    })
-  }
-  const rem = reminders.find((r) => r.kind !== 'task' || r.level === 'important' || r.level === 'urgent')
-  if (rem && focus.length < 3) {
-    focus.push({
-      key: `rem-${rem.id}`,
-      tag: '提醒',
-      tone: rem.level === 'urgent' ? 'bad' : rem.level === 'important' ? 'warn' : 'cyan',
-      text: `${rem.title}${rem.body ? ' · ' + rem.body.split('\n')[0].slice(0, 26) : ''}`,
-      onClick: () => go('inbox')
-    })
-  }
-  const topNotif = digest?.highlights[0]
-  if (topNotif && focus.length < 3) {
-    focus.push({
-      key: `ntf-${topNotif.id}`,
-      tag: '通知',
-      tone: 'violet',
-      text: `${topNotif.app} · ${topNotif.title}`,
-      onClick: () => setHistory(true)
-    })
-  }
-  const focusShown = focus.slice(0, 3)
-  const chips = weatherOn ? [...QUESTION_CHIPS, WEATHER_CHIP] : QUESTION_CHIPS
-  const dateText = `${now.getMonth() + 1}月${now.getDate()}日 星期${'日一二三四五六'[now.getDay()]}`
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    const q = text.trim()
-    if (!q) return
-    ask(q)
-    setText('')
-  }
+  }, [weatherOn,snap?.config.weather?.city,snap?.config.weather?.lat,snap?.config.weather?.lon])
 
   const scan = async () => {
     if (busy) return
@@ -193,64 +117,21 @@ export function HomeBrief({ go, ask }: { go: (v: ViewKey) => void; ask: (q: stri
     }
   }
 
-  return (
-    <>
-      <section className={`brief${weatherOn || notifyOn ? '' : ' brief-solo'}`}>
-        <div className="brief-main glass hud">
-          <div className="brief-hi">
-            <div>
-              <h2>{greetingText(snap?.config.identity?.nickname)}</h2>
-              <p>{dateText} · 今日简报</p>
-            </div>
-            <button className="jump" onClick={() => go('inbox')}>
-              提醒中心{reminders.length ? ` · ${reminders.length}` : ''} →
-            </button>
-          </div>
-
-          <div className="brief-focus">
-            <div className="brief-label">此刻重点关注</div>
-            {focusShown.length ? (
-              focusShown.map((item) => (
-                <button key={item.key} className={`brief-focus-row tone-${item.tone}`} onClick={item.onClick}>
-                  <span className="brief-tag">{item.tag}</span>
-                  <span className="brief-focus-text">{item.text}</span>
-                </button>
-              ))
-            ) : (
-              <p className="brief-empty">今天没有紧急事项，按自己的节奏来。</p>
-            )}
-          </div>
-
-          <div className="brief-ask-wrap">
-            <div className="brief-label">问今日镜 · 随时问</div>
-            <form className="brief-ask" onSubmit={submit}>
-              <span className="brief-spark" aria-hidden="true">✦</span>
-              <input
-                value={text}
-                maxLength={200}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="问今天做了什么、还有什么没做、明天有什么安排…"
-                aria-label="问今日镜"
-              />
-              <button className="primary" disabled={!text.trim()}>问</button>
-            </form>
-            <div className="brief-chips">
-              {chips.map((c) => (
-                <button key={c} className="brief-chip" onClick={() => ask(c)}>{c}</button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {(weatherOn || notifyOn) && (
-          <div className="brief-side">
+  if(!weatherOn&&!notifyOn)return null
+  return (<>
+      <section className={'brief-side'+(weatherOn&&notifyOn?' combined':'')}>
             {weatherOn && (
               <section className="glass brief-card brief-wx">
                 <div className="card-title">
                   <span className="bar" />天气
+                  {!weather?.city&&<button className="jump brief-city" onClick={()=>go('settings')}>设置城市 →</button>}
                   {weather?.city && (
                     <button className="jump brief-city" onClick={() => go('settings')}>{weather.city}</button>
                   )}
+                  {weather?.city&&<button className="jump" disabled={refreshing} onClick={async()=>{
+                    spin(true)
+                    try{setWeather(await api.weatherNow(true))}finally{spin(false)}
+                  }}>{refreshing?'刷新中':'刷新'}</button>}
                 </div>
                 {weather?.ok && weather.current ? (
                   <>
@@ -265,15 +146,16 @@ export function HomeBrief({ go, ask }: { go: (v: ViewKey) => void; ask: (q: stri
                       </div>
                     </div>
                     <div className="wx-days">
-                      {weather.days.slice(0, 2).map((d, i) => (
+                      {weather.days.slice(0, 3).map((d, i) => (
                         <div className="wx-day" key={d.date}>
-                          <span>{i === 0 ? '今天' : '明天'}</span>
+                          <span>{weather.stale?d.date.slice(5):['今天','明天','后天'][i]}</span>
                           <strong>{d.text}</strong>
                           <em>{Math.round(d.min)}~{Math.round(d.max)}℃{d.pop ? ` · 降水 ${d.pop}%` : ''}</em>
                         </div>
                       ))}
                     </div>
                     {weather.advice && <p className="wx-advice">{weather.advice}</p>}
+                    <small>更新于 {hmOf(new Date(weather.updatedAt))}</small>
                     {weather.stale && (
                       <small className="brief-warn">
                         网络不可用，显示上次缓存{weather.error ? `（${weather.error}）` : ''}
@@ -314,8 +196,6 @@ export function HomeBrief({ go, ask }: { go: (v: ViewKey) => void; ask: (q: stri
                 )}
               </section>
             )}
-          </div>
-        )}
       </section>
 
       {history && (
@@ -344,16 +224,20 @@ function NotifyHistory({
     return () => { if (el.open) el.close() }
   }, [])
 
+  const [query,search]=useState('')
+  const [important,filter]=useState(false)
   const groups = useMemo(() => {
     const map = new Map<string, NotifItem[]>()
     for (const n of digest?.items ?? []) {
+      if(important&&!n.important)continue
+      if(![n.app,n.title,n.body].join(' ').toLowerCase().includes(query.trim().toLowerCase()))continue
       const d = dateKey(new Date(n.ts))
       const arr = map.get(d)
       if (arr) arr.push(n)
       else map.set(d, [n])
     }
     return [...map.entries()]
-  }, [digest])
+  }, [digest,query,important])
 
   const today = dateKey(new Date())
   const dayLabel = (d: string) =>
@@ -368,7 +252,12 @@ function NotifyHistory({
           <button onClick={onClose}>关闭</button>
         </div>
       </header>
+      <div className="history-filter">
+        <input type="search" value={query} placeholder="按应用、标题或正文筛选" onChange={e=>search(e.target.value)} aria-label="搜索通知"/>
+        <button aria-pressed={important} onClick={()=>filter(!important)}>仅看重点</button>
+      </div>
       <div className="capture-scroll brief-history-body">
+        {!groups.length&&!!digest?.items.length&&<p>没有符合条件的通知</p>}
         {!digest && <p className="brief-empty">正在读取…</p>}
         {digest?.error && <p className="brief-warn">最近一次同步：{digest.error}</p>}
         {digest && !digest.items.length && !digest.error && (
@@ -393,7 +282,7 @@ function NotifyHistory({
         ))}
         {digest && !!digest.items.length && (
           <p className="brief-foot">
-            仅本机读取 Windows 通知数据库副本并加密保存，最多保留 7 天；命中验证码/卡号/令牌的通知整条跳过。
+            显示近 7 天内最新 {digest.items.length} 条通知，筛选范围为当前列表。
           </p>
         )}
       </div>

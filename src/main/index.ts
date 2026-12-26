@@ -28,7 +28,7 @@ import { petShowBubble } from './services/petBubble'
 import { iconPng, TRAY_COLORS } from './services/icons'
 import { parseChatExport, chatEventsFromParse } from './services/sensors/chatAdapter'
 import { ollamaStatus, chatAskStream, abortChat } from './services/ai'
-import { getNotifyDigest, syncNotifications } from './services/notifications'
+import { notificationSession, getNotifyDigest, syncNotifications } from './services/notifications'
 import { geocodeCity, weatherNow } from './services/weather'
 import { quickAsk } from './services/quickAsk'
 import { applyAutoStart, getAutoStart, syncAutoStartState, AUTO_START_FLAG } from './services/autoStart'
@@ -54,7 +54,7 @@ const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
 } else {
-  app.on('second-instance', () => showWindow())
+  app.on('second-instance', (_e,args) => {if(!args.includes(AUTO_START_FLAG))showWindow()})
 }
 
 // 数据目录重定向：读取原始默认目录下的指针文件（app ready 前生效）
@@ -506,9 +506,10 @@ function registerIpc(): void {
   ipcMain.handle(IPC.weatherNow, (_e, force?: boolean) => weatherNow(force === true))
   ipcMain.handle(IPC.geocodeCity, (_e, name: string) => geocodeCity(String(name ?? '')))
   ipcMain.handle(IPC.quickAsk, (_e, q: string) => quickAsk(String(q ?? '')))
-  ipcMain.handle(IPC.autoStart, (_e, enabled?: boolean) =>
-    typeof enabled === 'boolean' ? applyAutoStart(enabled) : getAutoStart()
-  )
+  ipcMain.handle(IPC.autoStart, (e, enabled?: boolean) =>{
+    if(!win||e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame)throw Error('窗口未就绪')
+    return typeof enabled==='boolean'?applyAutoStart(enabled):getAutoStart()
+  })
 
   // 提醒附带的一键动作
   ipcMain.handle(IPC.reminderAction, (_e, action: string) => {
@@ -613,23 +614,23 @@ void app.whenReady()
   startScheduler(() => manager?.sync())
   // L1：上次退出前未送达的证据回写，启动后自动补交
   void flushOutbox()
-  syncNotifications()
   // 晨间简报：解锁/唤醒时推送（05:00–12:00，每天一次）
-  powerMonitor.on('lock-screen', () => {blockSession({locked:true});manager?.setSessionState({locked: true})})
-  powerMonitor.on('suspend', () => {blockSession({sleeping:true});manager?.setSessionState({sleeping: true})})
+  powerMonitor.on('lock-screen', () => {blockSession({locked:true});notificationSession({locked:true});manager?.setSessionState({locked: true})})
+  powerMonitor.on('suspend', () => {blockSession({sleeping:true});notificationSession({sleeping:true});manager?.setSessionState({sleeping: true})})
   powerMonitor.on('unlock-screen', () => {
-    blockSession({locked:false})
+    blockSession({locked:false});notificationSession({locked:false})
     manager?.setSessionState({locked: false})
     void maybeMorningBriefing('unlock')
   })
   powerMonitor.on('resume', () => {
     const locked = powerMonitor.getSystemIdleState(300) === 'locked'
-    blockSession({sleeping:false,locked})
+    blockSession({sleeping:false,locked});notificationSession({sleeping:false,locked})
     manager?.setSessionState(locked ? {sleeping: false, locked: true} : {sleeping: false})
     if (!locked) void maybeMorningBriefing('resume')
   })
-  if (powerMonitor.getSystemIdleState(300) === 'locked') {blockSession({locked:true});manager.setSessionState({locked: true})}
+  if (powerMonitor.getSystemIdleState(300) === 'locked') {blockSession({locked:true});notificationSession({locked:true});manager.setSessionState({locked: true})}
   manager.sync()
+  syncNotifications()
   registerIpc()
   createWindow()
   buildTray()
