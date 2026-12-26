@@ -3,9 +3,12 @@ import type { ReportData, UsagePeriod, UsageReport } from '../../../../shared/ty
 import { dateKey, shiftDate, weekStart } from '../../../../shared/usage'
 import { api } from '../api'
 import { UsageBoard } from '../components/UsageBoard'
+import { ReportGuide } from '../components/ReportGuide'
+import type {DeskRequest} from '../../../../shared/brief'
 import '../styles/usage.css'
+import '../styles/report-guide.css'
 
-export function ReportPage({initialDay}:{initialDay?:string}={}){
+export function ReportPage({initialDay,plan}:{initialDay?:string;plan:(r:DeskRequest)=>void}){
   const [mode,setMode] = useState<UsagePeriod>('day')
   const [day,setDay] = useState(()=>initialDay??dateKey(new Date()))
   const [today,setToday] = useState(()=>dateKey(new Date()))
@@ -90,6 +93,7 @@ export function ReportPage({initialDay}:{initialDay?:string}={}){
         <button disabled={busy||!allowExport} onClick={()=>void run('pdf')}>导出 PDF</button>
       </div>
       {(status || busy) && <div role="status" className="use-status">{busy?'正在处理…':status}</div>}
+      {usage&&<ReportGuide r={usage} plan={plan}/>}
       {usage ? <UsageBoard key={mode+day} r={usage} open={d=>go(d,'day')}/> :
         !status && <div className="use-empty">正在读取用时…</div>}
       {week && usage && <div className="use-muted">周一至周日为一周。每周日 21:00 起，今日镜运行时会自动导出当周的 Markdown 总结。</div>}
@@ -100,9 +104,9 @@ export function ReportPage({initialDay}:{initialDay?:string}={}){
           <div className="use-muted">{!report.usageSnapshot ? '下方内容和日报导出保留生成时的原文，可能包含系统用时。请以上方重新统计的结果为准。' :
             '上方统计随记录更新。导出使用已生成的日报，需同步最新数据时请点「重新生成」。'}</div>
         </div>
-        {report.sections.filter(s=>s.key!=='comparison').map(s=>
-          <section className="glass report-section" key={s.key}>
-            <h3>{s.title}</h3>
+        {report.sections.filter(s=>!['comparison','guidance'].includes(s.key)).map(s=>
+          <details className="glass report-section" key={s.key} open={s.key==='top'||s.key==='tasks'}>
+            <summary>{s.title}{!!s.items?.length&&<small>　{ s.items.length } 项</small>}</summary>
             {s.text && <div className="sec-text">{s.text}</div>}
             {s.type!=='text' && s.items?.map((it,i)=><div className="sec-item" key={i}>
               <span className="l">{it.label}</span>
@@ -110,7 +114,7 @@ export function ReportPage({initialDay}:{initialDay?:string}={}){
               {it.sub && <span className="s" title={it.sub}>{it.sub}</span>}
             </div>)}
             {!s.text && !s.items?.length && <div className="sec-text">暂无内容</div>}
-          </section>)}
+          </details>)}
       </> : <div className="use-muted">此日还没有日报档案。点击「生成日报」可查看详细时间线、任务和建议，并导出报告。</div>)}
     </div>
   </div>

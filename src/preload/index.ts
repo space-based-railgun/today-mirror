@@ -89,6 +89,7 @@ const api = {
   geocodeCity: (name: string) => ipcRenderer.invoke(IPC.geocodeCity, name),
   quickAsk: (q: string) => ipcRenderer.invoke(IPC.quickAsk, q),
   autoStart: (enabled?: boolean) => ipcRenderer.invoke(IPC.autoStart, enabled),
+  update: (action: string) => ipcRenderer.invoke(IPC.update, action),
 
   // 系统
   openExternal: (url: string) => ipcRenderer.invoke(IPC.openExternal, url),

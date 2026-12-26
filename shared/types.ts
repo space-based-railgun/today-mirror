@@ -98,6 +98,7 @@ export interface AppConfig {
   weather?: { enabled: boolean; city: string; lat?: number; lon?: number }
   /** 开机自启（登录 Windows 后自动启动，最小化到托盘）；以系统启动项实际状态为准 */
   autoStart?: boolean
+  autoCheckUpdates?: boolean
 }
 
 // ---------- 系统通知摘要 / 天气 / 首页简报 ----------
@@ -234,6 +235,7 @@ export type PrivacyState = 'on' | 'paused' | 'off'
 export type CollectorState = 'on' | 'off' | 'blocked'
 
 export interface AppSnapshot {
+  update: UpdateState
   config: AppConfig
   privacy: {
     state: PrivacyState
@@ -439,6 +441,7 @@ export interface UsageDay extends UsageTotals {
   segments?: {app: string; start: number; end: number; minutes: number}[]
 }
 export interface UsageReport {
+  priorHours?: (number|null)[]
   energy?: {days:number; wh:number; peakW:number}
   archiveDates: string[]
   mode: UsagePeriod
@@ -747,6 +750,7 @@ export const IPC = {
   geocodeCity: 'weather:geocode',
   quickAsk: 'assistant:quick-ask',
   autoStart: 'app:autostart',
+  update: 'app:update',
   openExternal: 'shell:open-external',
   chooseFile: 'dialog:choose-file',
   pushEvents: 'push:events',
@@ -783,8 +787,19 @@ export function defaultConfig(): AppConfig {
     identity: {},
     notifyWatch: { enabled: false },
     weather: { enabled: false, city: '' },
-    autoStart: false
+    autoStart: false,
+    autoCheckUpdates: true
   }
 }
 
-export const APP_VERSION = '0.2.0'
+export const APP_VERSION = '0.3.0'
+export type UpdateAction = 'check' | 'install' | 'cancel' | 'ready'
+export interface UpdateState {
+  phase: 'idle' | 'checking' | 'latest' | 'available' | 'downloading' | 'verifying' | 'extracting' | 'restarting' | 'error'
+  checked?: number
+  latest?: string
+  notes?: string
+  bytes?: number
+  total?: number
+  error?: string
+}

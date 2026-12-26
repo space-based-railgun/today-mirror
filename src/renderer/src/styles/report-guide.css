@@ -1,0 +1,31 @@
+.use-page .report-guide{display:flex;align-items:center;gap:22px;padding:22px 28px;background:linear-gradient(115deg,#173532,#1c292f 45%,#252537)}
+.report-ring{position:relative;width:106px;flex:none;font-variant-numeric:tabular-nums}
+.report-ring svg{display:block;width:100%;fill:none;stroke-width:7}
+.report-ring div{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px}
+.report-ring b{font-size:23px;color:#92f1d5}
+.report-ring span,.report-guide small{font-size:12px;color:#acdaca}
+.guide-main{flex:1;min-width:0}
+.guide-main h2{font-size:clamp(18px,1.45vw,23px);margin:7px 0;line-height:1.4}
+.report-guide p{margin:5px 0 0;font-size:13px;line-height:1.65;color:#c7d6dc;overflow-wrap:anywhere}
+.guide-next{width:36%;padding-left:24px;border-left:1px solid #ffffff24}
+.guide-next small{color:#c4baff}
+.guide-next .jump{font-size:13px;margin:8px 0 0;padding:0;color:#85eace}
+.use-page .hours .use-pair[aria-pressed=true]{background:#74e2ce13;outline:1px solid #74e2ce45}
+.use-page .hours .use-pair:disabled{opacity:.5}
+.report-hour{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;margin:36px 0 6px;font-size:13px;padding:12px 16px;border-radius:10px;background:#0d151994;color:#bdcedb}
+.report-hour b{color:#9de9dd}
+.report-hour small{font-size:13px;margin-left:auto}
+.app-mix{margin:18px auto 24px;color:#c8d6df;font-size:12px}
+.app-mix div{display:flex;gap:3px}
+.app-mix div+div{margin-top:9px;gap:5px 14px;flex-wrap:wrap}
+.app-mix i{height:9px;border-radius:2px}
+.app-mix span{max-width:48%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.app-mix span:before{content:"";width:8px;height:8px;display:inline-block;border-radius:50%;margin-right:6px}
+.app-mix :is(span,i):nth-child(1){--mix:#68debe}
+.app-mix :is(span,i):nth-child(2){--mix:#83b9fa}
+.app-mix :is(span,i):nth-child(3){--mix:#ba9bf4}
+.app-mix :is(span,i):nth-child(4){--mix:#778795}
+.app-mix i,.app-mix span:before{background:var(--mix)}
+.use-page details.report-section summary{cursor:pointer;font-size:15px;font-weight:600;color:var(--text)}
+.use-page details.report-section small{font-size:12px;color:var(--soft)}
+.use-page details.report-section[open] summary{margin-bottom:12px}

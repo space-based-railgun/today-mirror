@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import {AppMix} from './ReportGuide'
+import {hourDiff} from '../../../../shared/guidance'
 import type { UsageReport } from '../../../../shared/types'
 import { appDiff, compareText, coverage, duration, usageAppName } from '../../../../shared/usage'
 
@@ -8,13 +10,14 @@ const display = (n: number | null) => n === null ? '无记录' : duration(n)
 function UsageBars({r, open}: {r: UsageReport; open: (date: string) => void}) {
   const week = r.mode === 'week'
   const [hover, setHover] = useState<number | null>(null)
+  const [chosen, choose] = useState<number|null>(null)
   const values = week ? r.slots.map((s,i) => ({
     label: weekdays[i], name: s.date.slice(5) + ' ' + weekdays[i],
     now: s.current?.active ?? null, before: s.prior?.active ?? null,
     future: s.date > r.until
   })) : Array.from({length: 24}, (_,i) => ({
     label: i%3 === 0 ? String(i).padStart(2,'0') : '', name: i + ':00–' + (i+1) + ':00',
-    now: r.slots[0].current?.hours[i] ?? null, before: r.slots[0].prior?.hours[i] ?? null,
+    now: r.slots[0].current?.hours[i] ?? null, before: r.slots[0].prior?.hours[i] ?? r.priorHours?.[i] ?? null,
     future: !!r.asOf && i > Number(r.asOf.slice(0,2))
   }))
   const max = Math.max(1,...values.flatMap(v => [v.now ?? 0, v.before ?? 0]))
@@ -24,11 +27,12 @@ function UsageBars({r, open}: {r: UsageReport; open: (date: string) => void}) {
   const scale = (v:number) => v === 0 ? '0' : v%60 ? v+'分' : (v/60)+'时'
   const hint = (v: typeof values[number]) => v.name + (v.future ? ' · 尚未到来' :
     '　' + period[0] + ' ' + display(v.now) + '　' + period[1] + ' ' + display(v.before))
+  const hour=week?null:values[chosen??values.reduce((a,v,i)=>(v.now??-1)>(values[a].now??-1)?i:a,0)]
   return <div className="use-chart">
     <div className="use-row">
       <h3>{week ? '每日活跃' : '分时活跃'}</h3>
       <div className="use-legend"><i />{period[0]}<i />{period[1]}</div>
-      <span className="use-tip">{hover === null ? (week ? '点选柱形查看当天' : '移入查看各时段用时') : hint(values[hover])}</span>
+      <span className="use-tip">{hover === null ? (week ? '点选柱形查看当天' : '点选时段查看用时差异') : hint(values[hover])}</span>
     </div>
     <div className={'use-plot ' + (week ? 'seven' : 'hours')} onMouseLeave={() => setHover(null)}>
       {[3,2,1,0].map(v => <div key={v} className="use-grid" style={{bottom:(v*100/3)+'%'}}><span>{scale(v*step)}</span></div>)}
@@ -42,9 +46,16 @@ function UsageBars({r, open}: {r: UsageReport; open: (date: string) => void}) {
         return week
           ? <button {...props} key={i} disabled={v.future} onFocus={()=>setHover(i)} onBlur={()=>setHover(null)}
               onClick={()=>open(r.slots[i].date)}>{bars}</button>
-          : <div {...props} key={i} role="img">{bars}</div>
+          : <button {...props} key={i} disabled={v.future} aria-pressed={hour===v} onClick={()=>choose(i)}
+              onFocus={()=>setHover(i)} onBlur={()=>setHover(null)}>{bars}</button>
       })}
     </div>
+    {hour&&<div className="report-hour">
+      <b>{chosen===null&&hour.now?'活跃高峰':'选中时段'}　{hour.name}</b>
+      <span>当日 {display(hour.now)}</span><span>前一天 {display(hour.before)}</span>
+      <small>{hourDiff(hour.now,hour.before)}</small>
+    </div>}
+    {r.priorHours&&<small className="use-muted">前一天来自历史日报，仅对比已结束的整小时，未计入全天差值。</small>}
   </div>
 }
 
@@ -78,6 +89,7 @@ export function UsageBoard({r,open}: {r: UsageReport; open: (date: string) => vo
     <div className="use-lower">
       <section className="glass use-card">
         <div className="use-row"><h3>应用用时</h3><span className="use-tip">{week ? '较上周同期' : '较前一天同期'}</span></div>
+        <AppMix r={r}/>
         {!t.apps.length && <div className="use-muted">暂无可统计的应用用时</div>}
         {t.apps.slice(0,more ? undefined : 5).map((a,i)=><div key={a.app} className="use-app">
           <em>{String(i+1).padStart(2,'0')}</em>

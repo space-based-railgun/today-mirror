@@ -32,8 +32,11 @@ export function TopBar({snap,view,onView}:{snap:AppSnapshot;view:ViewKey;onView:
     return api.onMemoIncoming(()=>badge(n=>n+1))
   },[view])
   const state=snap.privacy.state
+  const phase=snap.update?.phase
+  const updateLabel=phase==='available'?'新版本':phase==='downloading'?'下载中':
+    ['extracting','verifying','restarting'].includes(phase)?'升级中':''
   const item=(k:ViewKey)=><button key={k} className={view===k?'selected':''} aria-current={view===k?'page':undefined} onClick={()=>onView(k)}>
-    <Icon name={k}/>{names[k]}{k==='memo'&&newMemos>0&&<small title="新收录的备忘录">{newMemos}</small>}{k==='inbox' && !!reminders.length && <small>{reminders.length}</small>}
+    <Icon name={k}/>{names[k]}{k==='settings'&&updateLabel&&<small>{updateLabel}</small>}{k==='memo'&&newMemos>0&&<small title="新收录的备忘录">{newMemos}</small>}{k==='inbox' && !!reminders.length && <small>{reminders.length}</small>}
   </button>
   return <aside className="rail">
     <div className="wordmark">

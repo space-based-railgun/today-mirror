@@ -24,7 +24,7 @@ import type {
   NotifDigest,
   WeatherNow,
   GeoResult,
-  AutoStartState
+  AutoStartState, UpdateAction
 } from '../../../shared/types'
 
 import type { RequestKey,WorkspaceCommands } from '../../../shared/workspace'
@@ -100,6 +100,7 @@ export const api = {
   geocodeCity: (name: string) => window.today.geocodeCity(name) as Promise<GeoResult>,
   quickAsk: (q: string) => window.today.quickAsk(q) as Promise<string>,
   autoStart: (enabled?: boolean) => window.today.autoStart(enabled) as Promise<AutoStartState>,
+  update: (action: UpdateAction) => window.today.update(action) as Promise<void>,
 
   openExternal: (url: string) => window.today.openExternal(url) as Promise<boolean>,
   chooseFile: () => window.today.chooseFile() as Promise<string | null>,

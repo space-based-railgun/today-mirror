@@ -116,7 +116,16 @@ export function usageReport(day: string, mode: UsagePeriod, now = new Date()): U
   if (recovered.length) insights.push('从 ' + recovered.length + ' 天旧档案中找回约 ' +
     duration(sum(recovered).active) + ' 的应用用时。旧排行可能只保留前五名，无法逐分钟核实空闲或锁屏。')
   if (total.apps[0] && insights.length < 4) insights.push(usageAppName(total.apps[0].app) + ' 用时最多，共 ' + duration(total.apps[0].minutes) + '。')
-  return {mode,start,end,until,asOf,slots,total,paired,recorded:all.length,tasks,legacy,insights,archiveDates,
+  let priorHours:(number|null)[]|undefined
+  if(!week&&asOf&&!slots[0].prior&&archive.has(slots[0].previous)&&!total.legacy){
+    const previous=slots[0].previous
+    const prior=archivedUsage(profiles.get(previous),saved(previous))
+    if(prior&&!prior.legacy){
+      const hours=prior.hours.map((m,i)=>i<now.getHours()?m:null)
+      if(hours.some(n=>n!==null))priorHours=hours
+    }
+  }
+  return {mode,start,end,until,asOf,slots,total,paired,recorded:all.length,tasks,legacy,insights,archiveDates,priorHours,
     energy:energy.days ? energy : undefined}
 }
 

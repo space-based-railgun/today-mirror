@@ -10,9 +10,14 @@ import { SettingsPage } from './pages/SettingsPage'
 import type { DeskRequest } from '../../../shared/brief'
 import { MemoPage } from './pages/MemoPage'
 import { AssistantPage } from './pages/AssistantPage'
+import {api} from './api'
 
 function Shell() {
   const { snap, refresh } = useApp()
+  const initialized=!!snap
+  useEffect(()=>{
+    if(initialized)void api.update('ready').catch(()=>{})
+  },[initialized])
   const [view, setView] = useState<ViewKey>('dashboard')
   const [openTasks,setOpenTasks]=useState(false)
   const [target,setTarget]=useState<string>()
@@ -46,7 +51,7 @@ function Shell() {
         {view === 'dashboard' && <Dashboard plan={r=>{requestPlan(r);navigate('assistant')}} read={id=>{setTarget(id);setView('memo')}} go={navigate} startTasks={openTasks}/>}
         {view === 'energy' && <EnergyPanel go={setView} />}
         {(view === 'inbox' || view === 'explore' || view === 'control') && <ToolsPage key={view} view={view} go={navigate} tasks={()=>{setOpenTasks(true);setView('dashboard')}} read={id=>{setTarget(id);setView('memo')}}/>}
-        {view === 'report' && <ReportPage initialDay={reportDay}/>}
+        {view === 'report' && <ReportPage initialDay={reportDay} plan={r=>{requestPlan(r);navigate('assistant')}}/>}
         {view === 'settings' && <SettingsPage />}
       </main>
     </div>

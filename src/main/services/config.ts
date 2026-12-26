@@ -154,7 +154,7 @@ export function setDnd(patch: Partial<AppConfig['dnd']>): void {
 
 export function setGeneral(
   patch: Partial<
-    Pick<AppConfig, 'reportTime' | 'cleanupTime' | 'fileShowNames' | 'ocrIntervalMin' | 'chatExportPath' | 'highContrast' | 'wizardDone' | 'exportDir' | 'ai' | 'pet' | 'bridge' | 'energy' | 'identity' | 'memoAutoBrowser' | 'memoAutoTasks' | 'notifyWatch' | 'weather' | 'autoStart'>
+    Pick<AppConfig, 'reportTime' | 'cleanupTime' | 'fileShowNames' | 'ocrIntervalMin' | 'chatExportPath' | 'highContrast' | 'wizardDone' | 'exportDir' | 'ai' | 'pet' | 'bridge' | 'energy' | 'identity' | 'memoAutoBrowser' | 'memoAutoTasks' | 'notifyWatch' | 'weather' | 'autoStart' | 'autoCheckUpdates'>
   >
 ): void {
   // pet/ai/bridge/energy/identity/notifyWatch/weather 是嵌套对象，浅 Object.assign 会整块覆盖（toggle enabled 会冲掉路径），先深合并

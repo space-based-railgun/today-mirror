@@ -5,6 +5,7 @@ import { CATEGORY_ORDER } from '../../../../shared/types'
 import { api } from '../api'
 import { useApp } from '../state'
 import { SwitchCard } from '../components/SwitchCards'
+import {UpdatePanel} from '../components/UpdatePanel'
 import { CITY_PRESETS, findCityPreset } from '../../../../shared/weather'
 
 type AuditEntry = { ts: number; action: string; detail: Record<string, unknown> }
@@ -165,6 +166,7 @@ export function SettingsPage() {
   return (
     <div className="view-scroll">
       <div className="settings-page">
+        <UpdatePanel snap={snap} refresh={refresh}/>
         {/* 分类开关 */}
         <div>
           {CATEGORY_ORDER.map((k) => (
@@ -456,7 +458,7 @@ export function SettingsPage() {
             · 敏感模式（密码/令牌/身份证/银行卡/手机号）自动脱敏；敏感窗口与站点可通过排除名单屏蔽。<br />
             · 外部热点仅请求公开热榜/RSS 接口，仅保存标题、链接、概述、来源与抓取时间，失败自动降级。<br />
             · 原始日志每日清理；支持删除今日数据、重置画像、清空全部摘要。<br />
-            · 当前版本：原型 0.1.0（dev 运行，未打包安装器）。
+            · 当前版本 v{snap.version}。检查更新只请求 GitHub 公开版本信息。
           </div>
         </div>
       </div>

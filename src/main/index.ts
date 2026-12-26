@@ -36,6 +36,7 @@ import { randomUUID } from 'node:crypto'
 import { initDataDir, getCurrentDataDir, migrateDataDir } from './services/dataDir'
 import { getBridgeStatus, stopBridge, syncBridge } from './services/bridge'
 import { onTaskDone, flushOutbox } from './services/taskBridge'
+import { Updater } from './services/updater'
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -59,6 +60,12 @@ if (!gotLock) {
 
 // 数据目录重定向：读取原始默认目录下的指针文件（app ready 前生效）
 const defaultUserDataDir = app.getPath('userData')
+const updater=new Updater(path.join(defaultUserDataDir,'updates'),
+  ()=>getConfig().autoCheckUpdates!==false,notifyStateChange,
+  exe=>{
+    app.relaunch({execPath:exe,args:[]})
+    app.quit()
+  })
 const dataDirInfo = initDataDir(defaultUserDataDir)
 if (dataDirInfo.redirected) {
   app.setPath('userData', dataDirInfo.dir)
@@ -204,6 +211,7 @@ function buildSnapshot(): AppSnapshot {
     hasReportToday: reportExists(day),
     dataDir: getCurrentDataDir(),
     version: APP_VERSION,
+    update: updater.state,
     bridge: getBridgeStatus()
   }
 }
@@ -343,7 +351,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.exportReport, async (_e, day: string, format: 'md' | 'pdf') => {
     const r = getReport(day) ?? (await generateReport(day))
-    return format === 'pdf' ? exportReportPdf(day, r.md) : exportReportMd(day, r.md)
+    return format === 'pdf' ? exportReportPdf(day, r.md,false,r.usageSnapshot?.day) : exportReportMd(day, r.md)
   })
 
   ipcMain.handle(IPC.aiStatus, () => ollamaStatus())
@@ -506,6 +514,11 @@ function registerIpc(): void {
   ipcMain.handle(IPC.weatherNow, (_e, force?: boolean) => weatherNow(force === true))
   ipcMain.handle(IPC.geocodeCity, (_e, name: string) => geocodeCity(String(name ?? '')))
   ipcMain.handle(IPC.quickAsk, (_e, q: string) => quickAsk(String(q ?? '')))
+  ipcMain.handle(IPC.update,(e,action)=>{
+    if(!win||e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame)throw Error('窗口未就绪')
+    if(!['ready','check','install','cancel'].includes(action))throw Error('无效的更新操作')
+    updater.action(action)
+  })
   ipcMain.handle(IPC.autoStart, (e, enabled?: boolean) =>{
     if(!win||e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame)throw Error('窗口未就绪')
     return typeof enabled==='boolean'?applyAutoStart(enabled):getAutoStart()
@@ -574,12 +587,20 @@ function registerIpc(): void {
 void app.whenReady()
   .then(async () => {
     try {
+      if(!gotLock)return
+      const newer=isDev?null:updater.redirect()
+      if(newer){
+        app.relaunch({execPath:newer,args:launchedByAutoStart?[AUTO_START_FLAG]:[]})
+        app.exit(0)
+        return
+      }
       app.setAppUserModelId('com.todaymirror.prototype')
   const userData = app.getPath('userData')
   initAudit(userData)
   const cryptoRes = initCrypto(userData)
   if (cryptoRes.fallback) audit('crypto:dpapi-fallback', {})
   initConfig(userData)
+  updater.start()
   openStore(userData)
   syncAutoStartState()
   connectCapture(()=>{if(win&&!win.isDestroyed())win.webContents.send(IPC.memoIncoming)})
@@ -654,6 +675,8 @@ void app.whenReady()
 
 app.on('before-quit', () => {
   quitting = true
+  updater.stop()
+  if(!gotLock)return
   disconnectCapture()
   stopAgent()
   stopMemoModel()

@@ -14,6 +14,7 @@ import { getConfig, todayStr } from './config'
 import { readIntelBrief, type IntelBrief } from './intel'
 import { dayBounds } from './time'
 import { comparisonLines, usageReport } from './usage'
+import {guidanceLines} from '../../../shared/guidance'
 import { appDiff, change, duration, usageAppName } from '../../../shared/usage'
 import { audit } from './audit'
 
@@ -365,6 +366,7 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
   }
 
   const sections: ReportSection[] = [
+    {key:'guidance',title:'当日观察与下一步',type:'list',items:guidanceLines(usage).map(label=>({label}))},
     { key: 'comparison', title: '与前一天对比', type: 'list', items: comparisonLines(usage).map(label => ({ label })) },
     { key: 'top', title: '重点事项 Top 5', type: 'list', items: top5 },    { key: 'timeline', title: '活动时间线', type: 'timeline', items: timelineItems },
     { key: 'sources', title: '分来源摘要', type: 'kv', items: kvItems },
@@ -394,7 +396,7 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
   const measured = usage.slots[0].current
   if (measured && !measured.legacy) {
     const {active,focus,switches,hours,apps} = measured
-    report.usageSnapshot = {version:1, day:{active,focus,switches,hours,apps}, tasks:usage.tasks}
+    report.usageSnapshot = {version:1, day:{active,focus,switches,hours,apps,segments:measured.segments}, tasks:usage.tasks}
   }
   report.md = renderMd(report)
   saveReport(report)
@@ -493,13 +495,27 @@ export async function exportReportMd(day: string, md: string): Promise<string> {
   return file
 }
 
-export async function exportReportPdf(day: string, md: string, weekly = false): Promise<string> {
+function dailyChart(t?:import('../../../shared/types').UsageDay){
+  if(!t?.active||t.legacy||t.hours.length!==24)return ''
+  const bars=t.hours.map((v,h)=>{
+    const n=Number.isFinite(v)?Math.min(60,Math.max(0,Math.round(v!))):0
+    return '<div style="flex:1;text-align:center"><div style="height:102px;display:flex;flex-direction:column;justify-content:end;align-items:center">'+
+      (n?n:'')+'<i style="display:block;background:#208274;width:65%;height:'+n*1.3+'px"></i></div>'+
+      '<div style="border-top:1px solid #abc">'+(h%3===0?h+'时':'')+'</div></div>'
+  }).join('')
+  const focus=Math.round(100*t.focus/t.active)
+  return '<div style="break-inside:avoid"><h2>分时活跃（分钟） · 专注占比 '+focus+'%</h2>'+
+    '<div style="display:flex;font-size:10px">'+bars+'</div></div>'
+}
+
+export async function exportReportPdf(day: string, md: string, weekly = false, snapshot?:import('../../../shared/types').UsageDay): Promise<string> {
+  const body=mdToHtml(md)
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
     body{font-family:"Microsoft YaHei","Segoe UI",sans-serif;padding:42px;color:#1a2233;line-height:1.7}
     h1{font-size:22px;color:#0f2b4d}h2{font-size:16px;color:#12406b;border-bottom:1px solid #d9e2ef;padding-bottom:4px;margin-top:22px}
     blockquote{margin:0;padding:8px 14px;background:#f2f6fb;border-left:3px solid #5b8dd9;color:#33506e}
     li{margin:3px 0}hr{border:none;border-top:1px solid #e3e9f2;margin:18px 0}
-  </style></head><body>${mdToHtml(md)}</body></html>`
+  </style></head><body>${body.replace('</h1>',()=>'</h1>'+dailyChart(snapshot))}</body></html>`
   const win = new BrowserWindow({ show: false })
   try {
     await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
@@ -554,6 +570,7 @@ export async function generateWeeklyReport(day = todayStr(), format: 'md' | 'pdf
     '# 今日镜周报 · ' + r.start + ' 至 ' + r.end,
     '', '> ' + lines[0], '', '## 与上周同期对比', '',
     ...lines.slice(1).map(line => '- ' + line),
+    '', '## 下一步建议', '', ...guidanceLines(r).map(line=>'- '+line),
     ...(r.insights.length ? ['', '## 本周回顾', '', ...r.insights.map(line => '- ' + line)] : []),
     '', '## 每日节奏', '',
     ...r.slots.map(({date, current, prior}) => {
