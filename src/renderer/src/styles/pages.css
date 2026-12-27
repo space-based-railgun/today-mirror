@@ -194,6 +194,18 @@
 .set-card {
   padding: 16px 20px;
 }
+.contributors {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 24px;
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 0 0 18px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.contributors dt { font-weight: 600; }
+.contributors dd { margin: 0; color: var(--dim); }
 .set-card h3 {
   font-size: 12.5px;
   letter-spacing: 2px;

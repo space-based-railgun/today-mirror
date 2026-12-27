@@ -450,7 +450,14 @@ export function SettingsPage() {
 
         {/* 隐私说明 */}
         <div className="glass hud set-card">
-          <h3>关于与隐私承诺</h3>
+          <h3>关于今日镜 · 贡献者</h3>
+          <dl className="contributors">
+            <dt>space-based-railgun</dt>
+            <dd>提出日常使用中的需求，试用新功能并反馈体验。</dd>
+            <dt>OpenAI Codex</dt>
+            <dd>作为 AI 编程助手，协助编写代码、排查问题和测试功能。</dd>
+          </dl>
+          <h3>隐私承诺</h3>
           <div className="sec-text" style={{ lineHeight: 1.9 }}>
             · 今日镜是只读监控助手：不修改任何被监控数据源，不注入应用，不写入聊天记录。<br />
             · 全部采集、处理、存储均在本机完成，默认没有任何云端上传。<br />
