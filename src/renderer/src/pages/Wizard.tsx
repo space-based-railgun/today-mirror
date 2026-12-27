@@ -1,9 +1,10 @@
 // 首次启动逐项授权向导：默认全关，逐页询问，高危类二次确认
 import { useState } from 'react'
 import { CATEGORY_META, CATEGORY_ORDER, type CategoryKey } from '../../../../shared/types'
+import { dateKey } from '../../../../shared/usage'
 import { api } from '../api'
 
-export function Wizard({ onDone }: { onDone: () => void }) {
+export function Wizard({ canSkip, onDone }: { canSkip: boolean; onDone: () => void }) {
   const [step, setStep] = useState(0) // 0=欢迎 1..7=分类 8=完成
   const [riskAck, setRiskAck] = useState<Record<string, boolean>>({})
   const [chosen, setChosen] = useState<Record<string, 'today' | 'permanent' | 'skip'>>({})
@@ -29,7 +30,7 @@ export function Wizard({ onDone }: { onDone: () => void }) {
   }
 
   const finish = async (enableMaster: boolean) => {
-    await api.setGeneral({ wizardDone: true })
+    await api.setGeneral({ wizardDone: true, lastBriefDay: dateKey(new Date()) })
     if (enableMaster) await api.setMaster(true)
     onDone()
   }
@@ -41,23 +42,30 @@ export function Wizard({ onDone }: { onDone: () => void }) {
           {Array.from({ length: totalSteps }).map((_, i) => (
             <span key={i} className={i === step ? 'cur' : i < step ? 'done' : ''} />
           ))}
-          <span style={{ marginLeft: 8, fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--faint)' }}>
+          <small style={{ marginLeft: 8, fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--dim)' }}>
             {step + 1} / {totalSteps}
-          </span>
+          </small>
         </div>
 
         {step === 0 && (
           <>
-            <h1>欢迎来到 <span className="accent">今日镜</span></h1>
-            <div className="wiz-sub">一台只观察、不干预的本地 AI 助手。开始前，先给你四个承诺：</div>
-            <div className="pledge">
-              <div className="p"><span className="ic">①</span><span>全部在本机处理与存储，<b>不上传云端</b></span></div>
-              <div className="p"><span className="ic">②</span><span>原始日志<b>每日自动清理</b>，仅保留脱敏摘要</span></div>
-              <div className="p"><span className="ic">③</span><span>屏幕截图<b>原图不落盘</b>，OCR 后立即丢弃</span></div>
-              <div className="p"><span className="ic">④</span><span>所有采集<b>默认关闭</b>，逐项授权后才会运行，可随时一键关闭</span></div>
+            <div className="intro-logo">
+              <img src={new URL('../../../../build/mirror.svg',import.meta.url).href} width="68" height="68" alt=""/>
+              <div><h1>欢迎来到 <span className="accent">今日镜</span></h1>
+                <div className="wiz-sub">每天打开一次，回顾昨天，安排今天。</div></div>
+            </div>
+            <div className="intro-grid">
+              <div><b>每日简报</b>看看昨天在哪些应用上花了时间，完成了几件事。</div>
+              <div><b>私人助理</b>输入「明天下午三点开会」，确认时间后加入日程。</div>
+              <div><b>备忘录</b>随手记下想法，选中一句话就能转成任务。</div>
+            </div>
+            <div className="intro-privacy"><b>由你决定记录什么</b>
+              <div>采集默认关闭，接下来可以逐项授权或跳过，之后随时可改。</div>
+              <div>活动记录保存在本机，原始日志每天清理，截图识别后不保存原图。</div>
             </div>
             <div className="wiz-actions">
-              <span className="spacer" />
+              <small>进入后按 Ctrl + K 快速查找或安排任务</small><span className="spacer" />
+              {canSkip&&<button onClick={() => void finish(false)}>暂不开启采集</button>}
               <button className="primary" onClick={() => setStep(1)}>开始逐项设置 →</button>
             </div>
           </>

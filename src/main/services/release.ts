@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto'
-import {createWriteStream} from 'node:fs'
+import {createReadStream,createWriteStream,lstatSync,promises as fs} from 'node:fs'
 import {pipeline} from 'node:stream/promises'
 import {Transform} from 'node:stream'
 
@@ -34,12 +34,12 @@ export function parseRelease(data:unknown):Release{
   return {version:v,notes,size:a.size,digest:a.digest.slice(7)}
 }
 
-async function request(url:string,signal:AbortSignal,asset=false):Promise<Response>{
+async function request(url:string,signal:AbortSignal,asset=false,offset=0):Promise<Response>{
   for(let i=0;i<5;i++){
     const res=await fetch(url,{signal,redirect:'manual',credentials:'omit',headers:{
-      'User-Agent':'TodayMirror-Updater','Accept':asset?'application/octet-stream':'application/vnd.github+json'
+      ...(offset?{Range:'bytes='+offset+'-'}:{}),'User-Agent':'TodayMirror-Updater','Accept':asset?'application/octet-stream':'application/vnd.github+json'
     }})
-    if(res.status===200)return res
+    if(res.status===200||(offset>0&&res.status===206))return res
     await res.body?.cancel()
     if(asset&&[301,302,303,307,308].includes(res.status)&&res.headers.get('location')){
       const next=new URL(res.headers.get('location')!,url)
@@ -70,21 +70,53 @@ export async function lookup(signal:AbortSignal){
   return parseRelease(JSON.parse(Buffer.concat(chunks).toString('utf8')))
 }
 
+// Count only regular files with one link in the updater's private download directory.
+export function partialSize(file:string){
+  try{
+    const stat=lstatSync(file)
+    if(!stat.isFile()||stat.nlink!==1)throw Error('下载缓存不可用。')
+    return stat.size
+  }catch(e){
+    if((e as NodeJS.ErrnoException).code==='ENOENT')return 0
+    throw e
+  }
+}
 export async function download(release:Release,file:string,signal:AbortSignal,progress:(bytes:number)=>void){
-  if(!validVersion(release.version))throw Error('版本号无效。')
+  if(!validVersion(release.version)||release.size>maxSize)throw Error('版本或文件大小无效。')
   const abort=AbortSignal.any([signal,AbortSignal.timeout(20*60*1000)])
-  const res=await request(downloadUrl(release.version),abort,true)
-  if(!res.body)throw Error('未收到下载内容。')
-  const hash=createHash('sha256')
-  let bytes=0,last=0
-  const meter=new Transform({transform(chunk,_encoding,done){
-    bytes+=chunk.length
-    if(bytes>release.size||bytes>maxSize)return done(Error('安装包大小超出预期。'))
-    hash.update(chunk)
-    if(Date.now()-last>=300){last=Date.now();progress(bytes)}
-    done(null,chunk)
-  }})
-  await pipeline(res.body,meter,createWriteStream(file,{flags:'wx'}),{signal:abort})
+  let bytes=partialSize(file),last=0
+  if(bytes>release.size){await fs.unlink(file);bytes=0}
+  if(bytes<release.size){
+    const res=await request(downloadUrl(release.version),abort,true,bytes)
+    if(!res.body)throw Error('未收到下载内容。')
+    if(res.status===206){
+      const expected='bytes '+bytes+'-'+(release.size-1)+'/'+release.size
+      if(res.headers.get('content-range')!==expected){
+        await res.body.cancel()
+        await fs.unlink(file)
+        throw Error('服务器返回的下载区间不匹配，已清除缓存，请重试。')
+      }
+    }else{
+      // A server may ignore Range and send a complete response.
+      await fs.unlink(file).catch(e=>{if(e.code!=='ENOENT')throw e})
+      bytes=0
+    }
+    const meter=new Transform({transform(chunk,_encoding,done){
+      bytes+=chunk.length
+      if(bytes>release.size)return done(Error('安装包大小超出预期。'))
+      if(Date.now()-last>=300&&bytes<release.size){last=Date.now();progress(bytes)}
+      done(null,chunk)
+    }})
+    const out=createWriteStream(file,{flags:bytes?'r+':'wx',start:bytes})
+    await pipeline(res.body,meter,out,{signal:abort})
+  }
+  if(bytes!==release.size)throw Error('连接中断，已保留进度。')
   progress(bytes)
-  if(bytes!==release.size||hash.digest('hex')!==release.digest)throw Error('安装包不完整或 SHA-256 不匹配，已取消安装。')
+  // The digest always covers the entire file, including any resumed prefix.
+  const hash=createHash('sha256')
+  for await(const chunk of createReadStream(file,{signal:abort}))hash.update(chunk)
+  if(hash.digest('hex')!==release.digest){
+    await fs.unlink(file)
+    throw Error('安装包 SHA-256 不匹配，已清除缓存，请重新下载。')
+  }
 }

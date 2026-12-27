@@ -24,7 +24,7 @@ export function Icon({name}:{name:keyof typeof icons}) {
 const names = {dashboard:'今日概览',memo:'备忘录',assistant:'私人助理',report:'日报与周报',energy:'轻能管家',inbox:'提醒中心',explore:'资讯与搜索',control:'采集管理',settings:'设置'}
 export type ViewKey = keyof typeof names
 
-export function TopBar({snap,view,onView}:{snap:AppSnapshot;view:ViewKey;onView:(v:ViewKey)=>void}) {
+export function TopBar({snap,view,onView,find}:{snap:AppSnapshot;view:ViewKey;onView:(v:ViewKey)=>void;find:()=>void}) {
   const {reminders,refresh}=useApp()
   const [newMemos,badge]=useState(0)
   useEffect(()=>{
@@ -40,8 +40,12 @@ export function TopBar({snap,view,onView}:{snap:AppSnapshot;view:ViewKey;onView:
   </button>
   return <aside className="rail">
     <div className="wordmark">
-      <svg viewBox="0 0 36 36" width="35" height="35" fill="none" aria-hidden="true"><circle cx="18" cy="18" r="14" stroke="currentColor" strokeWidth="3.4"/><path d="M7 20q4 10 13 8t10-12Q20 23 7 20" fill="currentColor"/><circle cx="15" cy="12" r="3.5" fill="#fff"/></svg>今日镜
+      <img src={new URL('../../../../build/mirror.svg',import.meta.url).href} alt="" width="40" height="40"/>今日镜
     </div>
+    <button className="find-open" aria-keyshortcuts="Control+k" onClick={find}>
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="8" cy="8" r="6"/><path d="m12.5 12.5 5 5"/></svg>
+      搜索 <kbd>Ctrl K</kbd>
+    </button>
     <nav className="nav-tabs">{item('dashboard')}{item('memo')}{item('assistant')}{item('report')}{item('energy')}{item('inbox')}{item('explore')}</nav>
     <nav className="rail-tools">{item('control')}{item('settings')}</nav>
     <div className="rail-foot">

@@ -32,6 +32,7 @@ const api = {
   generateReport: (day?: string) => ipcRenderer.invoke(IPC.generateReport, day),
   getReport: (day?: string) => ipcRenderer.invoke(IPC.getReport, day),
   usageReport: (day: string, mode: 'day' | 'week') => ipcRenderer.invoke(IPC.usageReport, day, mode),
+  briefDay: (seen?: string): Promise<string | null> => ipcRenderer.invoke(IPC.briefDay, seen),
   exportWeek: (day: string, format: 'md' | 'pdf') => ipcRenderer.invoke(IPC.exportWeek, day, format),
   exportReport: (day: string, format: 'md' | 'pdf') => ipcRenderer.invoke(IPC.exportReport, day, format),
   aiStatus: () => ipcRenderer.invoke(IPC.aiStatus),

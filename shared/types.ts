@@ -48,6 +48,7 @@ export interface Exclusions {
 
 export interface AppConfig {
   wizardDone: boolean
+  lastBriefDay?: string
   master: boolean
   categories: CategoryMap
   exclusions: Exclusions
@@ -701,6 +702,7 @@ export const IPC = {
   generateReport: 'report:generate',
   getReport: 'report:get',
   usageReport: 'report:usage',
+  briefDay: 'app:brief-day',
   exportWeek: 'report:export-week',
   exportReport: 'report:export',
   runCleanup: 'data:cleanup-now',
@@ -792,7 +794,7 @@ export function defaultConfig(): AppConfig {
   }
 }
 
-export const APP_VERSION = '0.3.0'
+export const APP_VERSION = '0.4.0'
 export type UpdateAction = 'check' | 'install' | 'cancel' | 'ready'
 export interface UpdateState {
   phase: 'idle' | 'checking' | 'latest' | 'available' | 'downloading' | 'verifying' | 'extracting' | 'restarting' | 'error'

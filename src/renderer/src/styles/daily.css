@@ -1,0 +1,29 @@
+.intro-logo,.daily-brief header,.daily-brief footer,.daily-brief h2,.brief-item{display:flex;align-items:center;gap:14px}
+.intro-logo{margin:6px 0 10px}
+.wizard .intro-logo h1,.wizard .intro-logo .wiz-sub{margin:0}
+.intro-grid,.brief-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.intro-grid>div,.intro-privacy,.daily-brief p,.daily-brief small,.brief-stats span,.wiz-actions small{font-size:13px;color:var(--dim);line-height:1.75}
+.intro-grid>div{background:#89beff0b;border-radius:14px;padding:16px;border:1px solid #bbdeff17}
+.intro-grid b,.intro-privacy b{display:block;font-size:16px;margin-bottom:6px;color:#80e0c4}
+.intro-grid>div:nth-child(2) b{color:#93c5ff}
+.intro-grid>div:last-child b{color:#ffcf85}
+.intro-privacy{padding:8px 0}
+.intro-privacy b{color:var(--text);font-size:14px}
+.daily-brief{margin:auto;width:min(530px,94vw);padding:26px 30px;max-height:94vh;border:1px solid #b1eeea2b;border-radius:22px;color:var(--text);background:radial-gradient(ellipse at 0 0,#214346,transparent 48%),#161f27;box-shadow:0 22px 80px #0007}
+.daily-brief::backdrop{background:#060c13ba;backdrop-filter:blur(5px)}
+.daily-brief h1,.daily-brief h2,.daily-brief p{margin:0}
+.daily-brief h1{font-size:22px}
+.daily-brief h2{font-size:16px;margin-bottom:10px}
+.daily-brief small{margin-left:auto;font-weight:400}
+.daily-brief .brief-close{margin-left:auto;padding:3px 10px;font-size:19px;border:none;background:transparent}
+.daily-brief section{margin-top:18px;padding-top:16px;border-top:1px solid #ffffff17}
+.brief-stats{padding:13px 17px;border-radius:13px;background:#8fddff0c}
+.brief-stats b{display:block;font-size:16px;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.brief-stats span:first-child b,.brief-item time{color:#7ae6c9}
+.daily-brief p{margin-top:9px}
+.brief-item{padding:8px 0;font-size:14px}
+.brief-item time{min-width:48px;font:14px var(--mono)}
+.brief-item small{flex:none}
+.brief-item b,.daily-brief p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
+.daily-brief .brief-carry{color:#fed393}
+.daily-brief footer{margin-top:22px;justify-content:space-between}

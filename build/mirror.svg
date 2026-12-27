@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2=".9" y2="1">
+      <stop stop-color="#164767"/><stop offset=".48" stop-color="#0c203a"/><stop offset="1" stop-color="#181634"/>
+    </linearGradient>
+    <linearGradient id="rim" x1=".14" y1="0" x2=".7" y2="1">
+      <stop stop-color="#c3fff5"/><stop offset=".46" stop-color="#50ead5"/><stop offset="1" stop-color="#6288ff"/>
+    </linearGradient>
+    <linearGradient id="sun" x2=".2" y2="1">
+      <stop stop-color="#ffefaf"/><stop offset="1" stop-color="#ff9b63"/>
+    </linearGradient>
+    <linearGradient id="water" x2="1" y2=".4">
+      <stop stop-color="#5dffe2"/><stop offset=".5" stop-color="#e2fffd"/><stop offset="1" stop-color="#70d5ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="5" width="246" height="246" rx="61" fill="url(#sky)" stroke="#81d6eb" stroke-opacity=".32" stroke-width="3"/>
+  <path d="M43 117a86 86 0 0 1 170 0" fill="none" stroke="url(#rim)" stroke-width="19" stroke-linecap="round"/>
+  <path d="M80 127a48 48 0 0 1 96 0Z" fill="url(#sun)"/>
+  <path d="M39 150q52 8 92-2t86-2" fill="none" stroke="url(#water)" stroke-width="17" stroke-linecap="round"/>
+  <path d="M58 177q48 14 91-1t50-4c-15 29-43 45-71 45-30 0-54-14-70-40Z" fill="url(#rim)"/>
+</svg>

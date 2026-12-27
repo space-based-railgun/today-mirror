@@ -1,0 +1,64 @@
+.app-shell .rail{background:linear-gradient(175deg,#15222b,#141b23 42%,#11191f);gap:14px;padding-top:24px}
+.app-shell .wordmark{margin:0 7px 6px;gap:11px}
+.wordmark img{filter:drop-shadow(0 4px 7px #07182a66)}
+.app-shell .rail .find-open{background:#0e171f;border:1px solid #a4dbff21;color:var(--dim);display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:10px}
+.app-shell .rail .find-open:hover{border-color:#76e6c580;color:var(--text)}
+.find-open kbd{font:11px var(--mono);color:var(--dim);margin-left:auto;border:1px solid #ffffff21;padding:2px 5px;border-radius:4px}
+.app-shell .rail nav button.selected{background:linear-gradient(100deg,#254a43,#203933);box-shadow:inset 3px 0 #74e3c2}
+.app-shell button:focus-visible,.quick-find input:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.app-shell .desk .daydesk{background:radial-gradient(ellipse at 2% -40%,#32665c66,transparent 56%),linear-gradient(122deg,#1a2d32,#1a222c 65%,#1d2431);border:1px solid #87ded221}
+.day-meter{width:64px;height:5px;background:#0e161ca1;border-radius:5px;overflow:hidden}
+.day-meter i{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,#57d8ad,#91e4fb)}
+.focus-today{display:flex;flex-direction:column;justify-content:space-between;gap:13px}
+.focus-today>.jump{align-self:flex-start;margin-left:-5px}
+.desk .focus-detail{display:flex;gap:18px;align-items:center}
+.desk .focus-detail strong{display:block;font-size:15px;line-height:1.55;margin-bottom:6px}
+.desk .focus-detail .report-ring{width:clamp(82px,7.5vw,100px)}
+.desk .focus-detail small{overflow-wrap:anywhere}
+.desk .focus-detail .report-ring b{font-size:21px}
+.app-shell .quick-find{position:fixed;inset:12vh auto auto 50%;transform:translateX(-50%);margin:0;background:#182128;color:var(--text);width:min(625px,88vw);padding:0;border:1px solid #84d5dd40;border-radius:18px;box-shadow:0 24px 100px #0009}
+.quick-find::backdrop{background:#060c14ad}
+.quick-find header,.quick-find footer,.quick-find section button{display:flex;align-items:center;gap:14px}
+.quick-find header,.quick-find footer{padding:14px 20px}
+.quick-find header{border-bottom:1px solid var(--border)}
+.app-shell .quick-find input{font-size:16px;flex:1;padding:8px;background:transparent;border:none;outline:none;box-shadow:none}
+.quick-find section{padding:8px;max-height:53vh;overflow:auto}
+.app-shell .quick-find section button{width:100%;background:transparent;border:0;text-align:left;border-radius:9px;padding:13px 14px;font-size:14px}
+.quick-find section button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.app-shell .quick-find [aria-selected=true],.app-shell .quick-find section button:hover{background:#25413e;color:#b7ffea}
+.quick-find small{width:46px;color:var(--cyan);font-size:12px;flex:none}
+.quick-find time,.quick-find footer{font-size:12px;color:var(--dim)}
+.quick-find footer{border-top:1px solid var(--border);justify-content:space-between}
+.app-shell .desk .daylead .day-links{margin-top:10px}
+.app-shell .daylead .jump.ask-switch{color:#cdbdfa}
+.app-shell .daytabs button:not([aria-pressed=true]){background:transparent;border-color:transparent}
+.app-shell .daytabs button[aria-pressed=true]{background:#254942;color:#9aefd6}
+.app-shell .daytabs button:hover{background:#ffffff09}
+.app-shell .use-page .use-pair[aria-pressed=true]{background:#82e4c81a}
+.use-page .week-map{padding:20px 26px}
+.week-map small,.week-map footer{font-size:12px;color:var(--dim)}
+.week-matrix{margin:15px 0}
+.app-shell .week-matrix>*{display:grid;grid-template-columns:40px repeat(24,minmax(0,1fr)) 104px;gap:5px;align-items:center;justify-items:stretch;width:100%;padding:3px 4px;background:none;border:0;border-radius:5px;font-size:12px;text-align:center;color:var(--dim)}
+.week-matrix span:last-child{text-align:right}
+.app-shell .week-matrix button:hover{background:#a6dcff0c;color:var(--text)}
+.week-map i{height:17px;border-radius:4px;background:#252f39;display:block}
+.week-map [data-level="0"]{background:transparent;border:1px dashed #93b4ca32}
+.week-map [data-level="1"]{background:#303e46}
+.week-map [data-level="2"]{background:#275952}
+.week-map [data-level="3"]{background:#307f72}
+.week-map [data-level="4"]{background:#48b99c}
+.week-map [data-level="5"]{background:#88f1cd}
+.week-matrix i:hover{outline:1px solid #fff}
+.week-map footer{display:flex;gap:6px;align-items:center}
+.week-map footer span{flex:1}
+.week-map footer i{width:13px;height:13px}
+.week-map h3{margin:0}
+@media(max-height:790px){
+  .app-shell .rail{padding-block:15px;gap:10px}
+  .app-shell .rail nav{gap:2px}
+  .app-shell .rail nav button{min-height:37px}
+  .app-shell .rail-tools{padding-top:10px}
+  .app-shell .rail-foot{padding-top:12px}
+  .app-shell .rail-foot small{margin:5px 0 10px}
+  .app-shell .desk .daydesk{min-height:214px;padding-block:16px}
+}

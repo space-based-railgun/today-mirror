@@ -27,12 +27,12 @@ export function UpdatePanel({snap,refresh}:{snap:AppSnapshot;refresh:()=>Promise
       <div>
         <h3>软件更新 <span>当前 v{snap.version}</span></h3>
         <strong role="status">{status}</strong>
-        {phase==='available'&&<small>Windows x64 · {mb(total)}　下载完成后自动重启，请先保存草稿。</small>}
+        {phase==='available'&&<small>Windows x64 · {bytes?'已保留 '+mb(bytes)+' / ':''}{mb(total)}　下载完成后自动重启，请先保存草稿。</small>}
         {phase==='downloading'&&<small>{mb(bytes)} / {mb(total)}　可切换到其他页面</small>}
       </div>
       <div className="update-controls">
-        {phase==='available'&&<button className="primary install-update" onClick={()=>void run('install')}>一键升级</button>}
-        {cancel?<button onClick={()=>void run('cancel')}>取消</button>:
+        {phase==='available'&&<button className="primary install-update" onClick={()=>void run('install')}>{bytes?'继续升级':'一键升级'}</button>}
+        {cancel?<button onClick={()=>void run('cancel')}>{phase==='downloading'?'暂停下载':'取消'}</button>:
           !busy&&<button className="check-update" onClick={()=>void run('check')}>{phase==='error'?'重试':'检查更新'}</button>}
       </div>
     </div>

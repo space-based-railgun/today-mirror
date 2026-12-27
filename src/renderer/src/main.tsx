@@ -7,6 +7,8 @@ import './styles/components.css'
 import './styles/pages.css'
 import './styles/shell.css'
 import './styles/focus.css'
+import './styles/refresh.css'
+import './styles/daily.css'
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

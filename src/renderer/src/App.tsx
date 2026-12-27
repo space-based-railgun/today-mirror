@@ -11,6 +11,8 @@ import type { DeskRequest } from '../../../shared/brief'
 import { MemoPage } from './pages/MemoPage'
 import { AssistantPage } from './pages/AssistantPage'
 import {api} from './api'
+import {QuickFind} from './components/QuickFind'
+import {DailyBrief} from './components/DailyBrief'
 
 function Shell() {
   const { snap, refresh } = useApp()
@@ -19,6 +21,18 @@ function Shell() {
     if(initialized)void api.update('ready').catch(()=>{})
   },[initialized])
   const [view, setView] = useState<ViewKey>('dashboard')
+  const [find,showFind]=useState(false)
+  const [brief,showBrief]=useState(0)
+  useEffect(()=>{
+    function shortcut(e:KeyboardEvent){
+      if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.isComposing&&e.key.toLowerCase()==='k'&&snap?.config.wizardDone){
+        e.preventDefault()
+        if(!e.repeat&&!document.querySelector('dialog[open]'))showFind(true)
+      }
+    }
+    window.addEventListener('keydown',shortcut)
+    return ()=>window.removeEventListener('keydown',shortcut)
+  },[snap?.config.wizardDone])
   const [openTasks,setOpenTasks]=useState(false)
   const [target,setTarget]=useState<string>()
   const [request,requestPlan]=useState<{id:string;title:string}|DeskRequest>()
@@ -32,26 +46,30 @@ function Shell() {
   if (!snap) {
     return (
       <div className="splash">
-        <div className="ring" />
+        <img src={new URL('../../../build/mirror.svg',import.meta.url).href} width="64" height="64" alt=""/>
         <div>今日镜 启动中…</div>
       </div>
     )
   }
 
   if (!snap.config.wizardDone) {
-    return <Wizard onDone={() => void refresh()} />
+    return <Wizard canSkip={!snap.config.master} onDone={() => void refresh()} />
   }
 
   return (
     <div className="app-shell">
-      <TopBar snap={snap} view={view} onView={navigate} />
+      <TopBar snap={snap} view={view} onView={navigate} find={()=>showFind(true)} />
+      <DailyBrief manual={brief} report={day=>{navigate('report');pickDay(day)}}
+        plan={()=>{requestPlan({drafts:[],notice:''});navigate('assistant')}}/>
+      {find&&<QuickFind go={navigate} close={()=>showFind(false)}
+        read={id=>{setTarget(id);setView('memo')}} plan={r=>{requestPlan(r);navigate('assistant')}}/>}
       <main className="view-area">
         <MemoPage visible={view==='memo'} target={target} plan={(id,title)=>{requestPlan({id,title});navigate('assistant')}} openTasks={()=>{setOpenTasks(true);setView('dashboard')}}/>
         <AssistantPage report={day=>{navigate('report');pickDay(day)}} visible={view==='assistant'} request={request} read={id=>{setTarget(id);setView('memo')}}/>
-        {view === 'dashboard' && <Dashboard plan={r=>{requestPlan(r);navigate('assistant')}} read={id=>{setTarget(id);setView('memo')}} go={navigate} startTasks={openTasks}/>}
+        {view === 'dashboard' && <Dashboard brief={()=>showBrief(n=>n+1)} plan={r=>{requestPlan(r);navigate('assistant')}} read={id=>{setTarget(id);setView('memo')}} go={navigate} startTasks={openTasks}/>}
         {view === 'energy' && <EnergyPanel go={setView} />}
         {(view === 'inbox' || view === 'explore' || view === 'control') && <ToolsPage key={view} view={view} go={navigate} tasks={()=>{setOpenTasks(true);setView('dashboard')}} read={id=>{setTarget(id);setView('memo')}}/>}
-        {view === 'report' && <ReportPage initialDay={reportDay} plan={r=>{requestPlan(r);navigate('assistant')}}/>}
+        {view === 'report' && <ReportPage key={reportDay} initialDay={reportDay} plan={r=>{requestPlan(r);navigate('assistant')}}/>}
         {view === 'settings' && <SettingsPage />}
       </main>
     </div>

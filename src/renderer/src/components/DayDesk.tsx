@@ -78,11 +78,14 @@ export function DayDesk({plan,read,assistant,ask}:Props){
   }
   function select(t:Tab){view(t);tell('')}
   const counts={...board,pending}
+  const total=done.length+board.today.length
+  const pct=total?Math.round(done.length/total*100):0
   return <section className="daydesk glass">
     <div className="daylead">
       <div className="daystamp"><span/> {ready?when:'正在读取安排'} {focus?.remindAt&&<b>{focus.remindAt}</b>}</div>
       <h2>{ready?title:'今日安排'}</h2>
       <div className="day-progress">今日完成 {done.length} 项　·　待办 {board.today.length} 项
+        {total>0&&<span className="day-meter" aria-label={'今日进度 '+pct+'%'}><i style={{width:pct+'%'}}/></span>}
         {!!late.length&&<button className="jump" onClick={()=>select('late')}>待跟进 {late.length} 项 →</button>}</div>
       <QuickEntry ask={ask} plan={text=>plan({drafts:[parseWhen(text,new Date())],notice:'已识别时间，确认后才加入日程。'})}>
         <button className="jump start-review" onClick={()=>open(true)}>写复盘 ↗</button>

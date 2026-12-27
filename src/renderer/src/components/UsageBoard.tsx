@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {AppMix} from './ReportGuide'
+import {WeekMap} from './WeekMap'
 import {hourDiff} from '../../../../shared/guidance'
 import type { UsageReport } from '../../../../shared/types'
 import { appDiff, compareText, coverage, duration, usageAppName } from '../../../../shared/usage'
@@ -86,6 +87,7 @@ export function UsageBoard({r,open}: {r: UsageReport; open: (date: string) => vo
         r.recorded || r.slots.some(s=>s.prior) ? <UsageBars r={r} open={open}/> :
         <div className="use-empty">有前台应用记录后，这里会显示{week ? '每天' : '每小时'}的用时对比。缺少记录的日期不计入平均值。</div>}
     </section>
+    {week&&<WeekMap r={r} open={open}/>}
     <div className="use-lower">
       <section className="glass use-card">
         <div className="use-row"><h3>应用用时</h3><span className="use-tip">{week ? '较上周同期' : '较前一天同期'}</span></div>

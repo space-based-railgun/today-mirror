@@ -33,9 +33,16 @@ try {
     }
   }
   include(runtime, bundle, 'electron.exe', '今日镜.exe')
+  // Replace the application icon only on our distribution copy.
+  const stamp=path.join(stage,'stamp-icon.exe')
+  execFileSync(process.env.CXX || 'g++',['-std=c++17','-O2','-static','-s','-municode',
+    path.join(root,'scripts/stamp-icon.cpp'),'-o',stamp],{windowsHide:true})
+  execFileSync(stamp,[path.join(bundle,'今日镜.exe'),path.join(root,'build/icon.ico')],{windowsHide:true})
+  fs.unlinkSync(stamp)
   for (const lang of ['en-US', 'zh-CN', 'zh-TW']) include(runtime, bundle, 'locales/' + lang + '.pak')
   for (const file of ['out/main/index.js', 'out/preload/index.js', 'out/renderer/index.html',
-    'native/bin/foreground.exe', 'native/bin/energy.exe', 'build/icon.ico', 'build/icon-green.ico']) {
+    'native/bin/foreground.exe', 'native/bin/energy.exe', 'build/icon.ico', 'build/icon-green.ico',
+    'build/mirror.png','build/tray-on.png','build/tray-paused.png','build/tray-off.png']) {
     include(root, app, file)
   }
   const assets = 'out/renderer/assets/'

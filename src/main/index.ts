@@ -1,5 +1,5 @@
 // 今日镜 · 主进程入口：窗口 / 托盘隐私灯 / IPC / 服务装配
-import { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage, clipboard, powerMonitor } from 'electron'
+import { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, clipboard, powerMonitor } from 'electron'
 import * as path from 'node:path'
 import { IPC, APP_VERSION, type AppSnapshot, type AuthLevel, type CategoryKey, type UnifiedEvent, type EnergyToday, type PowerSample } from '../../shared/types'
 import { initAudit, tailAudit, audit } from './services/audit'
@@ -25,7 +25,7 @@ import { reminders } from './services/reminders'
 import { startScheduler, stopScheduler, cleanupNow, maybeMorningBriefing } from './services/scheduler'
 import { petCelebrate, petAvailablePublic } from './services/petBridge'
 import { petShowBubble } from './services/petBubble'
-import { iconPng, TRAY_COLORS } from './services/icons'
+import { brandIcon } from './services/icons'
 import { parseChatExport, chatEventsFromParse } from './services/sensors/chatAdapter'
 import { ollamaStatus, chatAskStream, abortChat } from './services/ai'
 import { notificationSession, getNotifyDigest, syncNotifications } from './services/notifications'
@@ -90,7 +90,7 @@ function createWindow(): void {
     show: false,
     backgroundColor: '#05070f',
     title: '今日镜 · AI 只读监控助手',
-    icon: nativeImage.createFromBuffer(iconPng(64, [34, 211, 238])),
+    icon: brandIcon(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -130,9 +130,9 @@ let alertActive = false
 function ensureTrayIcons(): void {
   if (trayIcons) return
   trayIcons = {
-    on: nativeImage.createFromBuffer(iconPng(16, TRAY_COLORS.on)),
-    paused: nativeImage.createFromBuffer(iconPng(16, TRAY_COLORS.paused)),
-    off: nativeImage.createFromBuffer(iconPng(16, TRAY_COLORS.off))
+    on: brandIcon('on'),
+    paused: brandIcon('paused'),
+    off: brandIcon('off')
   }
 }
 
@@ -155,10 +155,14 @@ function setAlertActive(on: boolean): void {
   updateTray()
 }
 
+let previousTray=''
 function updateTray(): void {
   if (!tray || !manager) return
   ensureTrayIcons()
   const state = privacyState()
+  const key=state+'|'+alertActive
+  if(previousTray===key)return
+  previousTray=key
   tray.setImage(trayIconForState())
   const label = state === 'on' ? '采集运行中' : state === 'paused' ? '已暂停' : '已总关闭'
   tray.setToolTip(`今日镜 — ${label}${alertActive ? ' · 有重要提醒待确认' : ''}（本机处理 · 不上传云端）`)
@@ -169,7 +173,7 @@ function buildTray(): void {
   tray = new Tray(trayIcons!.off)
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: '打开驾驶舱', click: () => showWindow() },
+      { label: '打开今日镜', click: () => showWindow() },
       { type: 'separator' },
       { label: '暂停 15 分钟', click: () => doPause(15) },
       { label: '暂停 30 分钟', click: () => doPause(30) },
@@ -344,6 +348,16 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.getReport, (_e, day?: string) => getReport(day ?? todayStr()))
   ipcMain.handle(IPC.usageReport, (_e, day, mode) => usageReport(day, mode))
+  // Background launch and inactive notification windows must not consume today's brief.
+  ipcMain.handle(IPC.briefDay, (e, seen?: string) => {
+    if (!win || win.isDestroyed() || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame ||
+        !win.isVisible() || win.isMinimized() || !win.isFocused()) return null
+    const cfg = getConfig()
+    const day = todayStr()
+    if (!cfg.wizardDone || cfg.lastBriefDay === day) return null
+    if (seen === day) setGeneral({lastBriefDay: day})
+    return day
+  })
   ipcMain.handle(IPC.exportWeek, async (_e, day, format) => {
     if (format !== 'md' && format !== 'pdf') throw new Error('无效格式')
     return (await generateWeeklyReport(day, format)).file

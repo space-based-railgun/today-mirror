@@ -18,6 +18,7 @@ import { prettyApp } from '../stats'
 
 import { Icon, type ViewKey } from '../components/TopBar'
 import { dateKey, duration, compareText } from '../../../../shared/usage'
+import { guidance } from '../../../../shared/guidance'
 
 type Nav = {go:(v:ViewKey)=>void;read?:(id:string)=>void}
 
@@ -99,7 +100,29 @@ function Activity({usage,go,selected,select}:Nav & {usage:UsageReport|null;selec
   </section>
 }
 
-export function Dashboard({go,startTasks,plan,read}:Nav & {startTasks:boolean;plan:(r:DeskRequest)=>void;read:(id:string)=>void}) {
+function FocusToday({usage,go}:Nav & {usage:UsageReport|null}){
+  const g=usage&&guidance(usage)
+  return <section className="glass focus-today">
+    <div className="desk-line"><h2>专注节奏</h2>
+      <button className="jump" onClick={()=>go('energy')}>轻能管家 <Icon name="arrow"/></button>
+    </div>
+    {g&&g.ratio!==null?<div className="focus-detail">
+      <div className="report-ring">
+        <svg viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="50" cy="50" r="44" stroke="#37494d"/>
+          <circle cx="50" cy="50" r="44" pathLength="100" stroke="var(--cyan)" strokeDasharray={g.ratio+' 100'} transform="rotate(-90 50 50)"/>
+        </svg>
+        <div><b>{g.ratio}%</b><span>专注占比</span></div>
+      </div>
+      <div><strong>{g.title}</strong><small>{g.fact}</small></div>
+    </div>:<p>同一应用连续使用满 25 分钟后，会在此显示专注时间和使用节奏。</p>}
+    <button className="jump" onClick={()=>go(g&&g.ratio!==null?'report':'control')}>
+      {g&&g.ratio!==null?'查看建议与明日安排':'查看采集设置'} <Icon name="arrow"/>
+    </button>
+  </section>
+}
+
+export function Dashboard({go,startTasks,plan,read,brief}:Nav & {brief:()=>void;startTasks:boolean;plan:(r:DeskRequest)=>void;read:(id:string)=>void}) {
   const {snap,reminders}=useApp()
   const [hour,selectHour]=useState<number>()
   const [tab,setTab]=useState<import('../components/TasksPlanCard').Tab>(startTasks?'tasks':'timeline')
@@ -182,6 +205,7 @@ export function Dashboard({go,startTasks,plan,read}:Nav & {startTasks:boolean;pl
   return <div className="view-scroll"><div className="desk">
     <div className="page-heading">
       <h1>{greetingText(snap?.config.identity?.nickname)}</h1><span>{new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})}</span>
+      <button className="jump" onClick={brief}>每日简报</button>
       <button className="primary" onClick={()=>go('assistant')}>✦ 私人助理</button>
       <button className="jump" onClick={()=>go('inbox')}><Icon name="inbox"/>{reminders.length?'查看 '+reminders.length+' 条提醒':'暂无提醒'}</button>
     </div>
@@ -195,8 +219,9 @@ export function Dashboard({go,startTasks,plan,read}:Nav & {startTasks:boolean;pl
       <Activity usage={usage} go={go} selected={hour} select={next=>{
         if(next!==hour)setEvents([])
         selectHour(next); setTab('timeline')
+        if(next!==undefined)requestAnimationFrame(()=>document.querySelector('.workbench')?.scrollIntoView({block:'nearest'}))
       }}/>
-      <EnergyPanel compact go={go}/>
+      {snap?.config.energy?.enabled?<EnergyPanel compact go={go}/>:<FocusToday usage={usage} go={go}/>}
       <div className="workbench"><TasksPlanCard events={events} highlights={highlights} profile={profile}
         tab={tab} setTab={setTab} hour={hour} clearHour={()=>{setEvents([]);selectHour(undefined)}}/></div>
       <aside className="insights">
