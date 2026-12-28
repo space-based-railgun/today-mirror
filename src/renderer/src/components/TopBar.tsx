@@ -42,7 +42,7 @@ export function TopBar({snap,view,onView,find}:{snap:AppSnapshot;view:ViewKey;on
     <div className="wordmark">
       <img src={new URL('../../../../build/mirror.svg',import.meta.url).href} alt="" width="40" height="40"/>今日镜
     </div>
-    <button className="find-open" aria-keyshortcuts="Control+k" onClick={find}>
+    <button className="find-open" aria-keyshortcuts="Control+k" title="搜索最近文件、应用、日程和笔记" onClick={find}>
       <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="8" cy="8" r="6"/><path d="m12.5 12.5 5 5"/></svg>
       搜索 <kbd>Ctrl K</kbd>
     </button>

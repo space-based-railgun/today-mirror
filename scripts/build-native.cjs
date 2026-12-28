@@ -28,3 +28,14 @@ try {
 } finally {
   rmSync(temp, { force: true })
 }
+
+const apps = path.join(dir, 'applications-' + process.pid + '.exe')
+try {
+  execFileSync(process.env.CXX || 'g++', [
+    '-std=c++17', '-O2', '-Wall', '-Wextra', '-static', '-s',
+    'native/applications.cpp', '-o', apps, '-lshell32', '-lole32', '-luuid'
+  ], { cwd: root, stdio: 'inherit', windowsHide: true })
+  renameSync(apps, path.join(dir, 'applications.exe'))
+} finally {
+  rmSync(apps, {force:true})
+}

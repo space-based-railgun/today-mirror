@@ -29,6 +29,18 @@ const {executable,activeSlot,confirmSlot,writeJson}=await service('updateFiles')
 const {Updater}=await service('updater')
 const {guidance,share}=await import(pathToFileURL(join(root,'shared/guidance.ts')))
 const {proposals,memoMatch,related,bucket}=await import(pathToFileURL(join(root,'shared/pilot.ts')))
+const {indexDesktop,findDesktop}=await import(pathToFileURL(join(root,'shared/desktop.ts')))
+const desktop=indexDesktop([
+  {name:'产品体验报告.pdf',aliases:'',location:'D:/资料',used:10},
+  {name:'产品报告.pdf',aliases:'',location:'D:/旧资料',used:0},
+  {name:'Visual Studio Code',aliases:'VS Code',location:'C:/Programs',used:20}
+])
+assert.equal(findDesktop(desktop,'产品 报告')[0].name,'产品体验报告.pdf')
+assert.equal(findDesktop(desktop,'产品报告.pdf')[0].used,0)
+assert.equal(findDesktop(desktop,'vsCODE')[0].used,20)
+assert.equal(findDesktop(desktop,'旧资料 PDF').length,1)
+assert.equal(findDesktop(desktop,'不存在').length,0)
+assert.equal(findDesktop(desktop,'')[0].used,20)
 const monday='2026-12-28'
 const clock=new Date(monday+'T08:30:00')
 const scheduled={id:1,day:monday,title:'评审',status:'open',source:'manual',remindAt:'09:00',estMinutes:60}

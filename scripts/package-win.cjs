@@ -41,7 +41,7 @@ try {
   fs.unlinkSync(stamp)
   for (const lang of ['en-US', 'zh-CN', 'zh-TW']) include(runtime, bundle, 'locales/' + lang + '.pak')
   for (const file of ['out/main/index.js', 'out/preload/index.js', 'out/renderer/index.html',
-    'native/bin/foreground.exe', 'native/bin/energy.exe', 'build/icon.ico', 'build/icon-green.ico',
+    'native/bin/applications.exe', 'native/bin/foreground.exe', 'native/bin/energy.exe', 'build/icon.ico', 'build/icon-green.ico',
     'build/mirror.png','build/tray-on.png','build/tray-paused.png','build/tray-off.png']) {
     include(root, app, file)
   }

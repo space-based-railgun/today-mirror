@@ -57,6 +57,7 @@ const api = {
   pulse:(day:string,span:1|7):Promise<import('../../shared/pilot').Pulse>=>ipcRenderer.invoke(IPC.pulse,day,span),
   undoPlan:(ids:number[]):Promise<boolean>=>ipcRenderer.invoke(IPC.undoPlan,ids),
   agenda: () => ipcRenderer.invoke(IPC.agenda),
+  desktopFind: (command:import('../../shared/desktop').DesktopRequest,id?:string)=>ipcRenderer.invoke(IPC.desktopFind,command,id),
   workspace: (key:string,input:unknown) => ipcRenderer.invoke(IPC.workspace,key,input),
   consult: (mode:string,q:string,id?:string) => ipcRenderer.invoke(IPC.assistant,mode,q,id),
   schedule: (drafts:unknown) => ipcRenderer.invoke(IPC.schedule,drafts),

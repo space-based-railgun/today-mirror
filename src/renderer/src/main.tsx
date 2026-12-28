@@ -13,6 +13,7 @@ import './styles/daily.css'
 import './styles/pilot.css'
 import './styles/light.css'
 
+import './styles/find.css'
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     {window.mirrorMini?<Mini/>:<App/>}

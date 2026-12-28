@@ -37,6 +37,7 @@ import { initDataDir, getCurrentDataDir, migrateDataDir } from './services/dataD
 import { getBridgeStatus, stopBridge, syncBridge } from './services/bridge'
 import { onTaskDone, flushOutbox } from './services/taskBridge'
 import {studyLink} from './services/studyLink'
+import {desktopFind} from './services/desktop'
 import {pulse} from './services/pulse'
 import {initMini,stopMini,syncMini,blockMini,shortcutReady} from './services/mini'
 import {undoPlan} from './services/store'
@@ -489,6 +490,11 @@ function registerIpc(): void {
     const ok=snoozeTask(Number(id), Number(minutes) || 15)
     if(ok)pushRemindersNow()
     return ok
+  })
+  ipcMain.handle(IPC.desktopFind,async(e,command,id)=>{
+    const owner=win
+    if(!owner||e.sender!==owner.webContents||e.senderFrame!==owner.webContents.mainFrame)throw Error('窗口未就绪')
+    return desktopFind(command,id,()=>!owner.isDestroyed()&&owner.isFocused()&&owner.isVisible()&&powerMonitor.getSystemIdleState(300)!=='locked')
   })
   ipcMain.handle(IPC.workspace, (e,key,input)=>{
     if(!win||e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame)throw Error('窗口未就绪')
