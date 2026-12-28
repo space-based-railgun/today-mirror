@@ -5,7 +5,8 @@ import { app, BrowserWindow } from 'electron'
 import type { HighlightSet, HotspotItem, ReportData, ReportSection, SourceType } from '../../../shared/types'
 import { CATEGORY_META, CATEGORY_ORDER, type CategoryKey } from '../../../shared/types'
 import { computeHighlights } from './highlights'
-import { getRawEventsRange, getSummaryRows, getHotspots, saveReport, hasReport, getReport, getPlan, aggregateEnergy } from './store'
+import { getRawEventsRange, getSummaryRows, saveReport, hasReport, getReport, getPlan, aggregateEnergy } from './store'
+import { getExternalSnapshot } from './hotspots'
 import { updateProfileDay, currentProfile } from './profile'
 import { tasksFor, seedNextDayTasks } from './tasks'
 import { buildPlan } from './plan'
@@ -71,7 +72,7 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
   h.focusSegments = usage.slots[0].current?.segments ?? []
   updateProfileDay(day)
   const profile = currentProfile()
-  const hotspots = getHotspots(day, 'external')
+  const hotspots = getExternalSnapshot(day)
 
   // ---- 一句话总结 ----
   const parts: string[] = []
@@ -272,7 +273,7 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
   const studyItems: ReportSection['items'] = zyTasks.map((t) => ({
     label: t.title,
     value: t.status === 'done'
-      ? `已完成${t.evidenceMinutes != null ? ` · 证据 ${t.evidenceMinutes} 分钟` : ''}`
+      ? `已完成${t.evidenceMinutes ? ` · 证据 ${t.evidenceMinutes} 分钟` : ''}`
       : t.status === 'dismissed' ? '已忽略' : '进行中',
     sub: t.subject ? `知源学伴 · ${t.subject}` : '知源学伴'
   }))
@@ -282,8 +283,8 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
     type: 'list',
     items: studyItems,
     text: zyTasks.length === 0
-      ? '今天没有来自知源学伴的学习任务（在学伴里创建学习计划后会自动下发）。'
-      : `完成 ${zyDone.length}/${zyTasks.length} 项${zyMinutes > 0 ? `，有效证据合计 ${zyMinutes} 分钟` : ''}；证据由本机回环读取，不改变学伴积分。`
+      ? '今天没有学伴任务。可在私人助理中连接知源学伴，选择要安排的学习计划。'
+      : `完成 ${zyDone.length}/${zyTasks.length} 项${zyMinutes > 0 ? `，有效证据合计 ${zyMinutes} 分钟` : ''}。学习证据与手动确认的计划进度分开统计。`
   }
 
   // ---- 能耗（轻能管家内核）----
@@ -566,12 +567,18 @@ export async function generateWeeklyReport(day = todayStr(), format: 'md' | 'pdf
 
 
   const lines = comparisonLines(r)
+  const study=r.slots.filter(s=>s.date<=r.until).flatMap(s=>tasksFor(s.date)).filter(t=>t.source==='zhiyuan'&&t.status!=='dismissed')
+  const confirmed=study.filter(t=>t.evidenceSentAt).length
+  const studyDone=study.filter(t=>t.status==='done').length
   const md = [
     '# 今日镜周报 · ' + r.start + ' 至 ' + r.end,
     '', '> ' + lines[0], '', '## 与上周同期对比', '',
     ...lines.slice(1).map(line => '- ' + line),
     '', '## 下一步建议', '', ...guidanceLines(r).map(line=>'- '+line),
     ...(r.insights.length ? ['', '## 本周回顾', '', ...r.insights.map(line => '- ' + line)] : []),
+    ...(study.length?['','## 知源学伴 · 本周学习','',
+      '本机完成 '+studyDone+' / '+study.length+' 项，学伴已确认 '+confirmed+' 项。',
+      ...study.map(t=>'- '+t.day+' · '+t.title+' · '+(t.evidenceSentAt?'已同步':t.status==='done'?'本机已完成':'待复习'))]:[]),
     '', '## 每日节奏', '',
     ...r.slots.map(({date, current, prior}) => {
       const prefix = '- ' + date + '  '

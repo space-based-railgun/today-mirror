@@ -24,9 +24,9 @@ static std::string quoted(const std::wstring& text) {
 }
 
 static bool output(unsigned long long ts, DWORD pid, const std::wstring& proc,
-                   const std::wstring& title, DWORD idle) {
-    return std::printf("{\"ts\":%llu,\"pid\":%lu,\"proc\":%s,\"title\":%s,\"idle\":%lu}\n",
-        ts, pid, quoted(proc).c_str(), quoted(title).c_str(), idle) > 0 &&
+                   const std::wstring& title, DWORD idle, bool full = false) {
+    return std::printf("{\"ts\":%llu,\"pid\":%lu,\"proc\":%s,\"title\":%s,\"idle\":%lu,\"full\":%s}\n",
+        ts, pid, quoted(proc).c_str(), quoted(title).c_str(), idle, full ? "true" : "false") > 0 &&
         std::fflush(stdout) == 0;
 }
 
@@ -62,6 +62,7 @@ int main(int argc, char** argv) {
     // A handle, not a periodically re-opened PID, survives PID reuse correctly.
     HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, std::strtoul(argv[1], nullptr, 10));
     if (!parent) return 3;
+    bool lastFull = false;
     DWORD lastPid = 0;
     std::wstring lastTitle;
     ULONGLONG lastEmit = 0;
@@ -73,12 +74,20 @@ int main(int argc, char** argv) {
             wchar_t title[1024] = {};
             GetWindowTextW(hwnd, title, ARRAYSIZE(title));
             const auto now = GetTickCount64();
-            if (pid != lastPid || lastTitle != title || now - lastEmit >= 30000) {
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
+            RECT rect{};
+            const bool full = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)
+                && GetWindowRect(hwnd, &rect) && !(GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION)
+                && rect.left <= mi.rcMonitor.left && rect.top <= mi.rcMonitor.top
+                && rect.right >= mi.rcMonitor.right && rect.bottom >= mi.rcMonitor.bottom;
+            if (lastFull != full || pid != lastPid || lastTitle != title || now - lastEmit >= 30000) {
                 const auto name = processName(pid);
                 LASTINPUTINFO input{sizeof(LASTINPUTINFO), 0};
                 if (!name.empty() && GetLastInputInfo(&input) && GetForegroundWindow() == hwnd) {
                     const DWORD idle = (GetTickCount() - input.dwTime) / 1000;
-                    if (!output(timestamp(), pid, name, title, idle)) break;
+                    if (!output(timestamp(), pid, name, title, idle, full)) break;
+                    lastFull = full;
                     lastPid = pid;
                     lastTitle = title;
                     lastEmit = now;

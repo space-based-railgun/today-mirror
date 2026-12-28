@@ -1,0 +1,85 @@
+.compass,.pulse-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}
+.daydesk .compass{grid-column:1/-1;border-top:1px solid var(--border);padding-top:17px}
+.compass>div+div{border-left:1px solid var(--border);padding-left:22px}
+.compass small,.pulse small,.mini-panel small,.feed-pick,.note-links small{font-size:12px;color:var(--dim)}
+.compass small,.compass strong,.note-links button,.mini-panel>div{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.compass strong{font-size:14px;margin:7px 0}
+.app-shell .compass button,.app-shell .note-links button{background:none;border:none;color:var(--cyan);padding:3px 0;margin-right:13px;font-size:12px}
+.app-shell .detail-toggle{grid-column:1/-1;border:1px solid var(--border);background:var(--panel);color:var(--dim);padding:14px}
+.app-shell .detail-toggle:hover{color:var(--cyan);border-color:var(--cyan)}
+.note-links{display:flex;gap:10px;align-items:center;margin:6px 0;min-width:0}
+.note-links small{flex:none}
+.note-links button{max-width:25%;min-width:0}
+.feed-pick{margin:12px 0}
+.feed-pick summary{cursor:pointer}
+.feed-pick label{display:inline-flex;gap:6px;align-items:center;padding:12px 16px 8px 0}
+input[type=checkbox]{accent-color:var(--cyan)}
+.pulse{padding:20px 24px;margin-bottom:16px}
+.pulse .desk-line h2{font-size:17px;margin-right:auto}
+.pulse-grid{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);margin:20px 0;gap:36px}
+.focus-trend,.flow-line,.flow-list,.pulse-line{display:flex;align-items:center;gap:6px}
+.focus-trend{height:85px;align-items:flex-end;border-bottom:1px solid var(--border);margin-bottom:6px}
+.focus-trend>div{display:flex;flex:1;height:100%;align-items:end;justify-content:center}
+.focus-trend i{background:linear-gradient(#6ae1c5,#419b98);width:100%;max-width:26px;border-radius:4px 4px 0 0}
+.focus-trend .gap{background:none;border-bottom:1px dashed var(--faint)}
+.focus-trend>div:hover i{background:#f6c987}
+.pulse-grid .desk-line{justify-content:space-between}
+.flow-line{border-radius:5px;overflow:hidden;gap:2px;margin:16px 0}
+.flow-line i{height:12px}
+.flow-list{flex-wrap:wrap;gap:8px 14px;color:var(--dim);font-size:12px}
+.flow-list i{display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%}
+.pulse-line{border-top:1px solid var(--border);padding-top:13px;margin-top:13px;font-size:13px;color:var(--dim);flex-wrap:wrap}
+.pulse-line button{margin-left:auto}
+body.mini-window{background:transparent;padding:0}
+.orb{display:grid;place-items:center;width:56px;height:56px;padding:0;border-radius:50%;background:#1c3543;border:1px solid #80d2cf88;app-region:drag;-webkit-app-region:drag}
+.orb img{app-region:no-drag;-webkit-app-region:no-drag}
+.mini-panel{border-radius:18px;background:var(--panel);border:1px solid var(--border);padding:16px 18px;height:100%;display:flex;flex-direction:column;gap:12px}
+.mini-panel header,.mini-panel footer{display:flex;gap:10px;align-items:center}
+.mini-panel header{app-region:drag;-webkit-app-region:drag;font-size:16px}
+.mini-panel button{margin-left:auto;app-region:no-drag;-webkit-app-region:no-drag}
+.mini-panel textarea{flex:1;width:100%;resize:none;padding:12px;font:14px var(--sans);color:var(--text);background:var(--bg0);border-radius:10px;border:1px solid var(--border)}
+.mini-panel>div{font-size:13px;color:var(--cyan)}
+@media(prefers-reduced-motion:no-preference){
+  .compass,.pulse,.week-map,.mini-panel,.app-shell .detail-toggle+.workbench{animation:mirror-enter .19s ease-out}
+  @keyframes mirror-enter{from{opacity:.2;transform:translateY(5px)}}
+}
+body.light{color-scheme:light;--bg0:#eff3f6;--bg1:#edf3f5;--panel:#fff;--panel-solid:#fff;--panel-hover:#e7f1f3;--text:#172f3a;--dim:#46616f;--faint:#58717e;--cyan:#066d60;--cyan-soft:#d8f3ed;--border:#d8e3e9;--border-strong:#68a79e;--violet:#6552ac;--warn:#975306;--good:#186b51;--danger:#b63245;--bad:#b63245;--green:#196e5b}
+body.light:not(.mini-window){background:var(--bg0)}
+.light .app-shell .rail,.light .app-shell .glass,.light .glass,.light dialog,.light .app-shell .memo-list,.light .app-shell .memo-editor{background:#fff;color:var(--text);border-color:var(--border)}
+.light .app-shell .daydesk,.light .daily-brief,.light .wizard{background:linear-gradient(122deg,#effaf7,#fff 65%)}
+.light .app-shell button,.light button,.light .app-shell .rail .find-open{background:#edf3f6;color:var(--text);border-color:var(--border)}
+.light .app-shell :is(button.primary,button[aria-pressed=true],button.selected),.light button.primary{background:#d6f3ea;color:#006556;border-color:#abdcce}
+.light .app-shell button:hover,.light button:hover{background:#d6eee9;color:#09584c}
+.light :is(input,select,textarea),.light .app-shell :is(input,select,textarea){color:var(--text);background:#f6f9fb;border-color:var(--border)}
+.light :is(.daytabs,.aide-modes,.aide-task,.aide-draft,.dayrow,.daylead form,.memo-inline,.memo-row,.aide-week,.notice-entry,.brief-stats,.intro-grid>div,.quick-find,.quick-find [role=option],.usage-stat,.guide-next,.daycheck,.set-row,.brief-item,.task-row,.use-toggle,.hour-detail,.nav-tabs,.tabbar,.aide-hero,.aide-left textarea,.story,.weather-card,.report-hour,.search-row,.notice-tools,.daylist){background:#f5f9fb;color:var(--text);border-color:var(--border)}
+.light .app-shell :is(.jump,.compass button,.note-links button,.nav-tabs button:not(.selected)){background:transparent;color:var(--cyan);border:none}
+.light :is(.daystamp,.daystamp b,.brief-stats span:first-child b,.brief-item time,.intro-grid>div b,.intro-grid>div:nth-child(2) b,.intro-grid>div:last-child b,.daylead h2,.wordmark,.wordmark b,.kpi,.memo-origin,.aide-kicker,.brief-carry){color:var(--cyan)}
+.light :is(.intro-logo h1 .accent,.wordmark b,.daylead h2){-webkit-text-fill-color:var(--text)}
+.light .app-shell .rail{border-right:1px solid var(--border)}
+.light .orb{background:#e3f2fa}
+.light .app-shell button{transition:transform .12s ease,opacity .12s ease}
+.light .app-shell .row-title,.light .app-shell .row-title:hover{background:transparent;color:var(--text)}
+.light .app-shell .daytabs button,.light .app-shell .daycheck,.light .app-shell .jump{background:transparent;color:var(--dim)}
+.light .app-shell .daytabs button[aria-pressed=true]{background:var(--cyan-soft);color:var(--cyan)}
+.light .app-shell .daystamp,.light .app-shell .compass button{color:var(--cyan)}
+.light .app-shell .dayrow{border-color:var(--border)}
+.light .app-shell .daylinks button,.light .app-shell .daily-metrics strong,.light .app-shell .focus-ring b{color:var(--cyan)}
+.light .app-shell .memo-editor input,.light .app-shell .memo-editor textarea{background:transparent;color:var(--text)}
+.light .app-shell .rail .wordmark,.light .app-shell .rail .wordmark span{color:var(--text)}
+.light .app-shell .rail .nav-tabs button:not(.selected){color:var(--dim)}
+.light .app-shell .dayrow{background:none}
+.light .app-shell .daylead form{border:1px solid var(--border)}
+.light .app-shell .daylead input{background:transparent}
+.light .quick-find [role=option][aria-selected=true]{background:#d6eee9}
+.light .app-shell .detail-toggle{background:white}
+.light .app-shell .rail nav button.selected{background:#ccefe5;color:#055e52}
+.light .app-shell .dayrow button.daycheck{color:transparent;border-color:#719489}
+.light .app-shell .dayrow button.daycheck:hover{color:#066d60}
+.light .app-shell .report-ring :is(b,small){color:#055e52}
+.light .app-shell .daily-activity .hours button{background:transparent}
+.link-study{padding:24px;max-width:900px;margin:0 auto}
+.link-study p{line-height:1.8;margin:12px 0;color:var(--dim)}
+.link-study h3{margin:24px 0 10px}
+.link-study input{max-width:105px}
+.link-study .set-row{gap:12px}
+.link-study [aria-pressed=true]{color:var(--cyan);border-color:var(--cyan)}

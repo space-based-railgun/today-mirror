@@ -1,7 +1,7 @@
 {
   "name": "today-mirror",
   "productName": "今日镜",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "今日镜 — AI 只读监控助手（本机原型）：只读采集当天活动，本机处理，生成日报与画像，不上传云端",
   "main": "out/main/index.js",
   "private": true,

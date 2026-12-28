@@ -169,9 +169,7 @@ class ReminderService {
   push(r: Omit<ReminderItem, 'id' | 'ts'>): boolean {
     const now = Date.now()
     const level: ReminderLevel = r.level ?? DEFAULT_LEVEL[r.kind] ?? 'normal'
-    // 桌宠气泡：独立于应用内卡片去重（气泡按 petBridge 自己的类型冷却），不受免打扰限制
-    if(!isDndNow()&&!r.memoId)petNotify({ kind: r.kind, title: r.title, body: r.solutions?.[0] ?? r.body })
-    const cKey = r.memoId ? `memo:${r.memoId}` : r.kind
+    const cKey = r.memoId ? `memo:${r.memoId}` : r.taskId ? `task:${r.taskId}` : r.kind==='digest'?'digest:'+r.title:r.kind
     if ((this.cooldownUntil[cKey] ?? 0) > now) return false
     // 当日同类同标题去重（跨重启也生效）；周期备忘录与任务提醒按各自 id 放行
     const [dayStart] = dayBounds(todayStr())
@@ -183,23 +181,36 @@ class ReminderService {
     const item: ReminderItem = { id: randomUUID(), ts: now, level, ...r }
     insertReminder(item)
     audit('reminder:push', { kind: item.kind, level: item.level, title: item.memoId?'备忘录提醒':item.title })
-    if (!isDndNow()) {
-      try {
-        if (Notification.isSupported()) {
-          const n = new Notification({
-            title: item.memoId?'今日镜 · 备忘录提醒':`${level === 'urgent' ? '⏰ ' : ''}今日镜 · ${item.title}`,
-            body: item.memoId?'有一条备忘录到达提醒时间，打开今日镜查看。':item.taskId ? item.body : item.solutions?.[0] ?? item.body,
-            // 普通提示静默；重要以上响铃且设为 critical，Windows 上显示更久、更不易被折叠
-            silent: level === 'normal',
-            urgency: level === 'urgent' ? 'critical' : 'normal'
-          })
-          n.on('click', () => this.notifier({ ...item }, 'click'))
-          n.show()
-        }
-      } catch { /* 通知失败不影响应用内卡片 */ }
+    if(!isDndNow()){
+      if(item.taskId||item.memoId){
+        this.batch.set(item.memoId?'m'+item.memoId:'t'+item.taskId,item)
+        if(!this.batchTimer)this.batchTimer=setTimeout(()=>{
+          this.batchTimer=undefined
+          const rows=[...this.batch.values()]
+          this.batch.clear()
+          if(rows.length&&!isDndNow())this.deliver(rows)
+        },1200)
+      }else this.deliver([item])
     }
     this.notifier(item, 'push')
     return true
+  }
+
+  private batch=new Map<string,ReminderItem>()
+  private batchTimer?:ReturnType<typeof setTimeout>
+  private deliver(rows:ReminderItem[]){
+    const item=rows.find(x=>x.level==='urgent')??rows[0]
+    const level=item.level
+    const title=rows.length>1?rows.length+' 项提醒同时到期':item.memoId?'备忘录提醒':item.title
+    const body=rows.length>1?'打开提醒中心逐项查看。':item.memoId?'有一条备忘录到达提醒时间，打开今日镜查看。':
+      item.taskId?item.body:item.solutions?.[0]??item.body
+    if(!item.memoId)petNotify({kind:item.kind,title,body})
+    try{
+      if(!Notification.isSupported())return
+      const n=new Notification({title:'今日镜 · '+title,body,silent:level==='normal',urgency:level==='urgent'?'critical':'normal'})
+      n.on('click',()=>this.notifier({...item},'click'))
+      n.show()
+    }catch{/* 应用内卡片已经保存 */}
   }
 
   list(): ReminderItem[] {
@@ -207,6 +218,7 @@ class ReminderService {
   }
 
   dismiss(id: string): void {
+    for(const [key,r] of this.batch)if(r.id===id)this.batch.delete(key)
     dismissReminder(id)
   }
 }

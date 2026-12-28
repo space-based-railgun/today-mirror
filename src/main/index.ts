@@ -20,7 +20,7 @@ import { SensorManager } from './services/sensors'
 import { currentProfile, resetProfileNow } from './services/profile'
 import { generateReport, generateWeeklyReport, exportReportMd, exportReportPdf, reportExists } from './services/report'
 import { usageReport } from './services/usage'
-import { fetchExternalHotspots, getExternalSnapshot } from './services/hotspots'
+import { fetchExternalHotspots, getExternalSnapshot, feedNames } from './services/hotspots'
 import { reminders } from './services/reminders'
 import { startScheduler, stopScheduler, cleanupNow, maybeMorningBriefing } from './services/scheduler'
 import { petCelebrate, petAvailablePublic } from './services/petBridge'
@@ -36,6 +36,10 @@ import { randomUUID } from 'node:crypto'
 import { initDataDir, getCurrentDataDir, migrateDataDir } from './services/dataDir'
 import { getBridgeStatus, stopBridge, syncBridge } from './services/bridge'
 import { onTaskDone, flushOutbox } from './services/taskBridge'
+import {studyLink} from './services/studyLink'
+import {pulse} from './services/pulse'
+import {initMini,stopMini,syncMini,blockMini,shortcutReady} from './services/mini'
+import {undoPlan} from './services/store'
 import { Updater } from './services/updater'
 
 let win: BrowserWindow | null = null
@@ -204,6 +208,7 @@ function buildSnapshot(): AppSnapshot {
   const state = privacyState()
   const day = todayStr()
   return {
+    feeds:feedNames,quickReady:shortcutReady(),
     config: cfg,
     privacy: {
       state,
@@ -316,7 +321,8 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.setGeneral, (_e, patch: Record<string, unknown>) => {
     setGeneral(patch as Parameters<typeof setGeneral>[0])
-    if ('memoAutoTasks' in patch||'ai' in patch)invalidateCapture()
+    if(['orb','theme','quickKey','wizardDone'].some(k=>k in patch))syncMini()
+    if ('captureIdeas' in patch||'memoAutoTasks' in patch||'ai' in patch)invalidateCapture()
     // 学习联动开关变更：立即启停桥服务（默认关闭，仅回环监听）
     if (patch && typeof patch === 'object' && 'bridge' in patch) syncBridge(defaultUserDataDir)
     // 能耗采样开关变更：拉起/停止采样子进程
@@ -461,6 +467,16 @@ function registerIpc(): void {
 
   // ---- 任务 / 计划 / 搜索 ----
   ipcMain.handle(IPC.memosList, () => listMemos())
+  ipcMain.handle(IPC.studyLink,(e,port,sid,task)=>{
+    if(!win||e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame||!getConfig().wizardDone)throw Error('请打开今日镜')
+    return studyLink(win,port,sid,task)
+  })
+  ipcMain.handle(IPC.pulse,(_e,day,span)=>pulse(day,span))
+  ipcMain.handle(IPC.undoPlan,(_e,ids)=>{
+    const ok=undoPlan(ids)
+    if(ok){invalidateTop3();pushRemindersNow()}
+    return ok
+  })
   ipcMain.handle(IPC.agenda, () => agendaTasks())
   ipcMain.handle(IPC.assistant, (_e, mode, query, memoId) => consult(mode,query,memoId))
   ipcMain.handle(IPC.schedule, (_e, drafts) => {
@@ -484,9 +500,18 @@ function registerIpc(): void {
   ipcMain.handle(IPC.memosDelete, (_e, id) => deleteMemo(id))
   ipcMain.handle(IPC.tasksList, (_e, day?: string) => listTasks(day ?? todayStr()))
   ipcMain.handle(IPC.tasksAdd, (_e, title: string) => addManualTask(todayStr(), String(title ?? '')))
-  ipcMain.handle(IPC.tasksSetStatus, (_e, id: number, status: 'open' | 'done' | 'dismissed') => {
+  const studyPending=new Map<number,ReturnType<typeof setTimeout>>()
+  ipcMain.handle(IPC.tasksSetStatus, async (_e, id: number, status: 'open' | 'done' | 'dismissed') => {
     const t = getTaskById(Number(id))
     if(!t||!['open','done','dismissed'].includes(status))return false
+    if(t.source==='zhiyuan'&&!t.externalId?.startsWith('v2:')&&status==='done'){
+      if(!win||t.status!=='open'||t.evidenceSentAt)return false
+      const result=await dialog.showMessageBox(win,{type:'question',buttons:['取消','确认完成'],defaultId:0,cancelId:0,
+        message:'完成「'+t.title+'」？',detail:getConfig().bridge?.enabled?'若配置了学伴回调，15 秒后发送任务标识、匹配的学习片段编号和分钟数。发送前可在助理的已完成列表恢复任务。':'联动关闭，仅在本机标记完成。'})
+      if(!result.response||getTaskById(t.id)?.status!=='open')return false
+    }
+    if(t.source==='zhiyuan'&&status==='open'&&t.evidenceSentAt)return false
+    clearTimeout(studyPending.get(t.id));studyPending.delete(t.id)
     setTaskStatus(Number(id), status)
     pushRemindersNow()
     invalidateTop3()
@@ -494,7 +519,13 @@ function registerIpc(): void {
     if (status === 'done' && t) {
       petCelebrate(t.title)
       // L1：学伴任务完成时回写脱敏证据（异步，不阻塞 UI）
-      if (t.source === 'zhiyuan') void onTaskDone(t)
+      if(t.source==='zhiyuan'&&!t.externalId?.startsWith('v2:')&&getConfig().bridge?.enabled){
+        studyPending.set(t.id,setTimeout(()=>{
+          studyPending.delete(t.id)
+          const done=getTaskById(t.id)
+          if(done?.status==='done'&&getConfig().bridge?.enabled)void onTaskDone(done).finally(notifyStateChange)
+        },15000))
+      }
     }
     return true
   })
@@ -650,24 +681,25 @@ void app.whenReady()
   // L1：上次退出前未送达的证据回写，启动后自动补交
   void flushOutbox()
   // 晨间简报：解锁/唤醒时推送（05:00–12:00，每天一次）
-  powerMonitor.on('lock-screen', () => {blockSession({locked:true});notificationSession({locked:true});manager?.setSessionState({locked: true})})
-  powerMonitor.on('suspend', () => {blockSession({sleeping:true});notificationSession({sleeping:true});manager?.setSessionState({sleeping: true})})
+  powerMonitor.on('lock-screen', () => {blockMini(true);blockSession({locked:true});notificationSession({locked:true});manager?.setSessionState({locked: true})})
+  powerMonitor.on('suspend', () => {blockMini(true);blockSession({sleeping:true});notificationSession({sleeping:true});manager?.setSessionState({sleeping: true})})
   powerMonitor.on('unlock-screen', () => {
-    blockSession({locked:false});notificationSession({locked:false})
+    blockMini(false);blockSession({locked:false});notificationSession({locked:false})
     manager?.setSessionState({locked: false})
     void maybeMorningBriefing('unlock')
   })
   powerMonitor.on('resume', () => {
     const locked = powerMonitor.getSystemIdleState(300) === 'locked'
-    blockSession({sleeping:false,locked});notificationSession({sleeping:false,locked})
+    blockMini(locked);blockSession({sleeping:false,locked});notificationSession({sleeping:false,locked})
     manager?.setSessionState(locked ? {sleeping: false, locked: true} : {sleeping: false})
     if (!locked) void maybeMorningBriefing('resume')
   })
-  if (powerMonitor.getSystemIdleState(300) === 'locked') {blockSession({locked:true});notificationSession({locked:true});manager.setSessionState({locked: true})}
+  if (powerMonitor.getSystemIdleState(300) === 'locked') {blockMini(true);blockSession({locked:true});notificationSession({locked:true});manager.setSessionState({locked: true})}
   manager.sync()
   syncNotifications()
   registerIpc()
   createWindow()
+  initMini(()=>win)
   buildTray()
   audit('app:start', { version: APP_VERSION, dpapi: cryptoRes.fallback ? 'fallback' : 'dpapi' })
 
@@ -689,6 +721,7 @@ void app.whenReady()
 
 app.on('before-quit', () => {
   quitting = true
+  stopMini()
   updater.stop()
   if(!gotLock)return
   disconnectCapture()

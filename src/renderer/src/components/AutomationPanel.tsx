@@ -39,6 +39,9 @@ export function AutomationPanel({close}:{close:()=>void}){
         <button className="primary auto-toggle" disabled={busy} aria-pressed={on} onClick={async()=>{
           try{await api.setGeneral({memoAutoTasks:!on});await refresh();await command('status')}catch{fail('设置失败')}
         }}>{on?'已开启 · 点击暂停':'开启自动收录'}</button></div>
+      <label className="set-row"><input type="checkbox" disabled={!on||busy} checked={!!snap?.config.captureIdeas} onChange={async e=>{
+        await api.setGeneral({captureIdeas:e.target.checked});await refresh()
+      }}/>额外收录标有「灵感」「想法」「约定」的授权摘要，长期保存为笔记</label>
       <p>今日镜运行时每 10 分钟检查当天已授权的摘要。仅有线索时才调用本机模型，模型不可用时按规则筛选明确请求。待确认任务加密保存，确认后才进入日程。</p>
       <div className="auto-chips">{Object.entries(names).map(([k,v])=><span key={k} className={state?.sources.includes(k)?'permitted':''}>{v}{state?.sources.includes(k)?' ✓':' · 关闭'}</span>)}</div>
       <div className="capture-line"><small>{snap?.privacy.state!=='on'?'采集暂停或已关闭':!on?'自动收录已暂停':state?.running?'正在检查…':(state?.last?new Date(state.last).toLocaleTimeString()+'  ':'')+(state?.message||'准备中')}</small>

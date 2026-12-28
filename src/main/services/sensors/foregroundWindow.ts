@@ -10,12 +10,14 @@ import { encodePsCommand } from '../ps'
 import { sanitizeText } from '../sanitize'
 import { isAppExcluded, isTitleExcluded } from './exclusions'
 import { FOREGROUND_SCRIPT } from './foregroundFallback'
+import { updateQuiet } from '../config'
 import { isSystemApp } from '../activity'
 
 interface FgLine {
   ts: number
   proc: string
   title: string
+  full?: boolean
   idle: number
 }
 
@@ -78,6 +80,7 @@ export class ForegroundSensor {
     try { m = JSON.parse(line.trim()) } catch { return }
     if (!m || !m.proc || typeof m.proc !== 'string' || typeof m.title !== 'string' ||
         !Number.isFinite(m.ts) || !Number.isFinite(m.idle)) return
+    updateQuiet(!!m.full&&!isSystemApp(m.proc)||/^(zoom|voovmeeting|wemeetapp|tencentmeeting|csgo|cs2|valorant|league of legends|dota2|overwatch|genshinimpact)(\.exe)?$/i.test(m.proc)||/腾讯会议|会议中|正在共享屏幕|Google Meet|Meet - |Zoom Meeting|Teams Meeting/i.test(m.title))
     if (isSystemApp(m.proc) || isAppExcluded(m.proc) || isTitleExcluded(m.title)) {
       this.onForeground({ proc: '', title: '', ts: m.ts, idleSec: IDLE_THRESHOLD_SEC })
       this.interrupt(m.ts)

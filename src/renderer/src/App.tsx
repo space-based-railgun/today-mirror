@@ -43,6 +43,12 @@ function Shell() {
     document.body.classList.toggle('hc', !!snap?.config.highContrast)
   }, [snap?.config.highContrast])
 
+  useEffect(()=>{
+    const media=window.matchMedia('(prefers-color-scheme: light)')
+    const apply=()=>document.body.classList.toggle('light',snap?.config.theme==='light'||(snap?.config.theme==='system'&&media.matches))
+    apply();media.addEventListener('change',apply)
+    return ()=>media.removeEventListener('change',apply)
+  },[snap?.config.theme])
   if (!snap) {
     return (
       <div className="splash">

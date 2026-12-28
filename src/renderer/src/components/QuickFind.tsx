@@ -1,3 +1,4 @@
+import {memoMatch} from '../../../../shared/pilot'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import type {Memo,TaskItem} from '../../../../shared/types'
 import {asDraft,parseWhen} from '../../../../shared/agenda'
@@ -55,7 +56,7 @@ export function QuickFind({go,read,plan,close}:Props){
         if(results.length>=12)break
       }
       for(const m of notes){
-        if(matches(m.title+' '+m.body))results.push({
+        if(matches(m.title+' '+m.body)||memoMatch(m,q))results.push({
           title:m.title||m.body.split('\n')[0].slice(0,64)||'无标题',kind:m.archived?'已归档':'备忘录',
           hint:new Date(m.updatedAt).toLocaleDateString('zh-CN'),run:()=>read(m.id)})
         if(results.length>=32)break

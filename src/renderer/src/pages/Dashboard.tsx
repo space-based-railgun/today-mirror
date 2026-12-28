@@ -143,9 +143,12 @@ export function Dashboard({go,startTasks,plan,read,brief}:Nav & {brief:()=>void;
   const [events, setEvents] = useState<UnifiedEvent[]>([])
   const [highlights, setHighlights] = useState<HighlightSet | null>(null)
   const [profile, setProfile] = useState<ProfileData | null>(null)
-  const showTimeline=tab==='timeline'
+  const [expanded,expand]=useState(startTasks)
+  useEffect(()=>{if(startTasks){expand(true);setTab('tasks')}},[startTasks])
+  const showTimeline=expanded&&tab==='timeline'
 
   useEffect(() => {
+    if(!expanded)return
     let alive = true
     let busy = false
     let revision = 0
@@ -198,7 +201,7 @@ export function Dashboard({go,startTasks,plan,read,brief}:Nav & {brief:()=>void;
       clearInterval(p)
       off()
     }
-  }, [hour,day,showTimeline])
+  }, [hour,day,showTimeline,expanded])
 
 
   const rank=usage?.total.apps ?? []
@@ -210,19 +213,20 @@ export function Dashboard({go,startTasks,plan,read,brief}:Nav & {brief:()=>void;
       <button className="jump" onClick={()=>go('inbox')}><Icon name="inbox"/>{reminders.length?'查看 '+reminders.length+' 条提醒':'暂无提醒'}</button>
     </div>
     <DayDesk plan={plan} read={read} assistant={()=>plan({drafts:[],notice:''})} ask={q=>{
-      setTab('chat')
-      window.dispatchEvent(new CustomEvent('today-ask',{detail:{q}}))
+      expand(true);setTab('chat')
+      requestAnimationFrame(()=>requestAnimationFrame(()=>window.dispatchEvent(new CustomEvent('today-ask',{detail:{q}}))))
       requestAnimationFrame(()=>document.querySelector('.workbench')?.scrollIntoView({block:'start'}))
     }}/>
     <HomeBrief go={go}/>
     <div className="home-grid">
       <Activity usage={usage} go={go} selected={hour} select={next=>{
         if(next!==hour)setEvents([])
-        selectHour(next); setTab('timeline')
+        expand(true);selectHour(next); setTab('timeline')
         if(next!==undefined)requestAnimationFrame(()=>document.querySelector('.workbench')?.scrollIntoView({block:'nearest'}))
       }}/>
       {snap?.config.energy?.enabled?<EnergyPanel compact go={go}/>:<FocusToday usage={usage} go={go}/>}
-      <div className="workbench"><TasksPlanCard events={events} highlights={highlights} profile={profile}
+      <button className="detail-toggle" aria-expanded={expanded} onClick={()=>expand(v=>!v)}>{expanded?'收起明细  ↑':'时间轴、任务、计划与应用明细  ↓'}</button>
+      {expanded&&<><div className="workbench"><TasksPlanCard events={events} highlights={highlights} profile={profile}
         tab={tab} setTab={setTab} hour={hour} clearHour={()=>{setEvents([]);selectHour(undefined)}}/></div>
       <aside className="insights">
         <section className="glass">
@@ -240,7 +244,7 @@ export function Dashboard({go,startTasks,plan,read,brief}:Nav & {brief:()=>void;
           {highlights?.topics.filter(t=>t.topic!=='其他').slice(0,2).map(t=><div className="file-count" key={t.topic}><span>{t.topic}</span><b>{t.count} 次</b></div>)}
         </section>
         {!!profile?.insights.length && <section className="glass"><h2>使用习惯</h2>{profile.insights.map((v,i)=><p key={i}>{v}</p>)}</section>}
-      </aside>
+      </aside></>}
     </div>
   </div></div>
 }

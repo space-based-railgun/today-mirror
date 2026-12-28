@@ -28,6 +28,25 @@ const {parseRelease,download,newer,lookup}=await service('release')
 const {executable,activeSlot,confirmSlot,writeJson}=await service('updateFiles')
 const {Updater}=await service('updater')
 const {guidance,share}=await import(pathToFileURL(join(root,'shared/guidance.ts')))
+const {proposals,memoMatch,related,bucket}=await import(pathToFileURL(join(root,'shared/pilot.ts')))
+const monday='2026-12-28'
+const clock=new Date(monday+'T08:30:00')
+const scheduled={id:1,day:monday,title:'评审',status:'open',source:'manual',remindAt:'09:00',estMinutes:60}
+const flex={...scheduled,id:2,title:'整理方案',remindAt:undefined,estMinutes:25}
+const urgent={...flex,id:3,title:'务必核对时间'}
+const study={...flex,id:4,title:'学伴复习',source:'zhiyuan',dueAt:+new Date(monday+'T08:40:00')}
+const suggestions=proposals([scheduled,flex,urgent,study],monday,14,clock)
+assert.deepEqual(suggestions.map(d=>[d.id,d.hm]),[[3,'10:05'],[2,'14:00']])
+assert.equal(proposals([flex],monday,null,new Date(monday+'T11:50:00'))[0].hm,'13:00')
+assert.equal(proposals([flex],monday,null,new Date(monday+'T21:25:00')).length,0)
+assert.equal(proposals([{...flex,day:'2026-12-27'}],monday,null,clock)[0].id,2)
+const memo={id:'x',title:'知源学伴',body:'添加学习复盘',updatedAt:+new Date('2026-12-27T22:00:00')}
+assert.ok(memoMatch(memo,'上周我想给知源学伴加什么功能',clock))
+assert.ok(!memoMatch(memo,'本周 知源学伴',clock))
+assert.equal(related(memo,[memo,{...memo,id:'y'}])[0].note.id,'y')
+assert.equal(bucket('Code.exe'),'开发')
+assert.equal(bucket('chrome'),'其他')
+console.log('PASS: plans, priorities, buffers, overdue tasks, deadlines, memo search and app groups')
 const {mkdirSync}=await import('node:fs')
 const original=global.fetch
 const digest='sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'

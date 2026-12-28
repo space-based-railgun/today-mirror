@@ -167,6 +167,17 @@ export function SettingsPage() {
     <div className="view-scroll">
       <div className="settings-page">
         <UpdatePanel snap={snap} refresh={refresh}/>
+        <section className="glass set-card">
+          <h3>外观与快捷助理</h3>
+          <div className="set-row"><span className="lab">主题</span>
+            {(['dark','light','system'] as const).map(k=><button key={k} aria-pressed={(snap.config.theme??'dark')===k}
+              className={(snap.config.theme??'dark')===k?'primary':''} onClick={()=>void api.setGeneral({theme:k}).then(()=>refresh())}>{{dark:'深色',light:'浅色',system:'跟随系统'}[k]}</button>)}</div>
+          {(['quickKey','orb','autoQuiet'] as const).map(k=><label className="set-row" key={k}>
+            <input type="checkbox" checked={snap.config[k]??(k!=='orb')} onChange={e=>void api.setGeneral({[k]:e.target.checked}).then(()=>refresh())}/>
+            {{quickKey:'全局快捷键 Ctrl + Shift + 空格 · 速记和下一项安排',orb:'在桌面显示可拖动悬浮球',autoQuiet:'全屏、常见会议及游戏时静音 · 需已授权窗口采集'}[k]}
+            {k==='quickKey'&&snap.config.quickKey!==false&&!snap.quickReady&&<small>快捷键被占用，可关闭后重新开启</small>}
+          </label>)}
+        </section>
         {/* 分类开关 */}
         <div>
           {CATEGORY_ORDER.map((k) => (

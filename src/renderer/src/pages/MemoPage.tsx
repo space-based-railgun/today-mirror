@@ -1,3 +1,5 @@
+import {memoMatch,related} from '../../../../shared/pilot'
+import {useMemo as useRelated} from 'react'
 import { dateKey } from '../../../../shared/usage'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Memo, MemoReminder } from '../../../../shared/types'
@@ -57,8 +59,9 @@ export function MemoPage({visible,openTasks,target,plan}:Props) {
         setLinked(prev=>new Set([...prev,...all.filter(m=>m.capture?.category==='待确认任务'&&!m.capture.candidate).map(m=>m.id)]))
         setNotes(prev=>{
           const ids=new Set(prev.map(m=>m.id))
+          const captures=new Map(all.map(m=>[m.id,m.capture]))
           const alarms=new Map(all.map(m=>[m.id,m.reminder]))
-          return [...prev.map(m=>({...m,reminder:alarms.get(m.id)})),...all.filter(m=>!ids.has(m.id))].sort(order)
+          return [...prev.map(m=>({...m,capture:latest.current.has(m.id)?m.capture:captures.get(m.id)??m.capture,reminder:alarms.get(m.id)})),...all.filter(m=>!ids.has(m.id))].sort(order)
         })
         setDraft(prev=>({...prev,reminder:all.find(m=>m.id===prev.id)?.reminder}))
       }).catch(()=>notify('更新失败，请重试')),160)
@@ -134,6 +137,7 @@ export function MemoPage({visible,openTasks,target,plan}:Props) {
     return ()=>{live=false}
   },[visible,ready,loadError])
 
+  const links=useRelated(()=>visible&&!archive&&!pending&&!query?related(draft,notes):[],[visible,archive,pending,query,draft,notes])
   if(!visible)return null
   if(!ready)return <div className="view-scroll"><div className="desk">
     <div className="page-heading"><h1>备忘录</h1></div>
@@ -144,7 +148,7 @@ export function MemoPage({visible,openTasks,target,plan}:Props) {
   const filter = (archived:boolean, text:string,waiting=pending) => {
     const q=text.trim().toLowerCase()
     return notes.filter(m=>m.archived===archived && (!waiting||candidate(m)) && (!q ||
-      m.title.toLowerCase().includes(q) || m.body.toLowerCase().includes(q)||origin(m).toLowerCase().includes(q)))
+      memoMatch(m,q)||origin(m).toLowerCase().includes(q)))
   }
   const rows=filter(archive,query)
   const saved=notes.some(m=>m.id===draft.id)
@@ -246,7 +250,7 @@ export function MemoPage({visible,openTasks,target,plan}:Props) {
       <button onClick={()=>save(failed,true)}>重新保存</button></div>}
     <div className="memo-layout">
       <aside className="glass memo-list">
-        <input type="search" aria-label="搜索备忘录" placeholder="搜索标题或正文" value={query} disabled={busy}
+        <input type="search" aria-label="搜索备忘录" placeholder="搜索内容，或问「上周记了什么」" value={query} disabled={busy}
           onChange={e=>browse(archive,e.target.value)}/>
         <div className="memo-tabs">
           <button aria-pressed={!archive&&!pending} disabled={busy} onClick={()=>browse(false,'',false)}>全部 {activeCount}</button>
@@ -278,6 +282,7 @@ export function MemoPage({visible,openTasks,target,plan}:Props) {
               }}>转为任务</button>
             </>}
           </div>
+          {!!links.length&&<div className="note-links"><small>相关笔记</small>{links.map(({note,score})=><button key={note.id} title={note.body.slice(0,128)} onClick={()=>select(note)}>{score>=0.75?'相似 · ':''}{heading(note)}</button>)}</div>}
           {draft.capture && <small className="memo-origin">{origin(draft)}{linked.has(draft.id)?' · 已转任务':''}</small>}
           {!archive && draft.reminder && panel!=='reminder' && <small className="memo-origin memo-reminder-hint">
             ⏰ {describeRepeat(draft.reminder.repeat, draft.reminder.hm)} · 下次 {describeNextAt(draft.reminder.snoozeUntil ?? draft.reminder.nextAt)}

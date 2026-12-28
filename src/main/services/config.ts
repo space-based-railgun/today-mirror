@@ -106,7 +106,10 @@ export function isPaused(now = Date.now()): boolean {
   return data.pauseUntil > now
 }
 
+let quietUntil=0
+export function updateQuiet(active:boolean){quietUntil=active?Date.now()+40000:0}
 export function isDndNow(now = new Date()): boolean {
+  if(data.autoQuiet!==false&&isCategoryAllowed('appWindow')&&privacyState()==='on'&&+now<quietUntil)return true
   if (!data.dnd.enabled) return false
   const cur = now.getHours() * 60 + now.getMinutes()
   const [sh, sm] = data.dnd.start.split(':').map(Number)
@@ -154,7 +157,7 @@ export function setDnd(patch: Partial<AppConfig['dnd']>): void {
 
 export function setGeneral(
   patch: Partial<
-    Pick<AppConfig, 'reportTime' | 'cleanupTime' | 'fileShowNames' | 'ocrIntervalMin' | 'chatExportPath' | 'highContrast' | 'wizardDone' | 'exportDir' | 'ai' | 'pet' | 'bridge' | 'energy' | 'identity' | 'memoAutoBrowser' | 'memoAutoTasks' | 'notifyWatch' | 'weather' | 'autoStart' | 'autoCheckUpdates' | 'lastBriefDay'>
+    Pick<AppConfig, 'reportTime' | 'cleanupTime' | 'fileShowNames' | 'ocrIntervalMin' | 'chatExportPath' | 'highContrast' | 'wizardDone' | 'exportDir' | 'ai' | 'pet' | 'bridge' | 'energy' | 'identity' | 'memoAutoBrowser' | 'memoAutoTasks' | 'notifyWatch' | 'weather' | 'autoStart' | 'autoCheckUpdates' | 'lastBriefDay'|'quickKey'|'theme'|'orb'|'autoQuiet'|'hiddenFeeds'|'captureIdeas'>
   >
 ): void {
   // pet/ai/bridge/energy/identity/notifyWatch/weather 是嵌套对象，浅 Object.assign 会整块覆盖（toggle enabled 会冲掉路径），先深合并

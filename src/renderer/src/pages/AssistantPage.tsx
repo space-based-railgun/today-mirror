@@ -1,3 +1,4 @@
+import {StudyDesk} from '../components/StudyLink'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import type { AgendaDraft,AssistantReply,TaskItem } from '../../../../shared/types'
 import {arrangeDay,asDraft,at,hmOf,overlaps,sameTitle,validate} from '../../../../shared/agenda'
@@ -12,8 +13,8 @@ import type {ActionStep} from '../../../../shared/workspace'
 import '../styles/assistant.css'
 
 type Props={visible:boolean;request?:{id:string;title:string}|DeskRequest;report:(d:string)=>void;read:(id:string)=>void}
-type Mode='plan'|'recall'|'launch'
-const modes={plan:'安排事项',recall:'记忆库',launch:'电脑操作'}
+type Mode='study'|'plan'|'recall'|'launch'
+const modes={plan:'安排事项',recall:'记忆库',launch:'电脑操作',study:'知源学伴'}
 const clock=(s:string)=>s.slice(5).replace('-','月')+'日'
 const weekdays='日一二三四五六'
 const dayName=(s:string,today:string)=>s===today?'今天':s===shiftDate(today,1)?'明天':clock(s)
@@ -40,6 +41,8 @@ export function AssistantPage({visible,request,read,report}:Props){
   const [items,review]=useState<AgendaDraft[]>([])
   const [reply,answer]=useState<AssistantReply>()
   const [busy,working]=useState('')
+  const [undo,remember]=useState<number[]>([])
+  useEffect(()=>{if(undo.length){const timer=setTimeout(()=>remember([]),120000);return ()=>clearTimeout(timer)}},[undo])
   const [notice,tell]=useState('')
   const [past,showPast]=useState(false)
   const [offline,markOffline]=useState(false)
@@ -186,7 +189,8 @@ export function AssistantPage({visible,request,read,report}:Props){
     if(busy||!items.length||context.some(c=>c.issue))return
     working('正在保存…')
     try{
-      await api.schedule(items)
+      remember(await api.schedule(items))
+      window.dispatchEvent(new Event('agenda-change'))
       const dates=[...new Set(items.map(d=>d.day))]
       reset('plan');selectDay(dates.sort()[0])
       tell('已保存 '+items.length+' 项安排 · '+dates.map(d=>dayName(d,today)).join('、'))
@@ -198,8 +202,9 @@ export function AssistantPage({visible,request,read,report}:Props){
     working('更新中…')
     try{
       if(!await api.tasksSetStatus(t.id,status))throw Error()
+      window.dispatchEvent(new Event('agenda-change'))
       ask(undefined);await reload();void refreshReminders()
-      tell(status==='done'?'已完成，可在「近 7 天完成」中恢复。':status==='open'?'已恢复任务。':'已取消该安排。')
+      tell(t.externalId?.startsWith('v2:')&&status==='done'?'已在本机完成，可到知源学伴页确认同步。':t.source==='zhiyuan'&&status==='done'&&snap?.config.bridge?.enabled?'已完成 · 如有回调，15 秒后同步。可立即在近 7 天完成中恢复。':status==='done'?'已完成，可在「近 7 天完成」中恢复。':status==='open'?'已恢复任务。':'已取消该安排。')
     }catch{tell('更新失败，请重试。')}
     finally{working('')}
   }
@@ -209,6 +214,7 @@ export function AssistantPage({visible,request,read,report}:Props){
     </header>
     <div className="aide-modes aide-nav">{(Object.keys(modes) as Mode[]).map(m=><button key={m} disabled={!!busy} aria-pressed={mode===m}
           onClick={()=>{setMode(m)}}>{modes[m]}</button>)}</div>
+    {mode==='study'&&<StudyDesk plan={r=>{if(items.length||memo||query.trim()){propose(r);setMode('plan')}else accept(r)}}/>}
     <MemoryDesk active={visible&&mode==='recall'} seed={memorySeed} read={read} report={report}
       showDay={d=>{setMode('plan');selectDay(d)}} send={text=>{setMode('launch');seedFlow({steps:[{kind:'answer'}],answer:text})}}/>
     <FlowDesk active={visible&&mode==='launch'} seed={flowSeed}/>
@@ -231,6 +237,14 @@ export function AssistantPage({visible,request,read,report}:Props){
             onKeyDown={e=>{if(e.ctrlKey&&e.key==='Enter'&&!e.nativeEvent.isComposing)void run()}}/>}
           <div className="aide-row"><small>{mode==='plan'?'确认后加入本机日程':'搜索未归档笔记 · 相关片段供本机模型参考'}</small>
             <button className="primary aide-run" disabled={!!busy||(!query.trim()&&!memo)} onClick={()=>void run()}>{mode==='plan'?'预览安排':'查找并总结'} <Icon name="arrow"/></button></div>
+        {undo.length>0&&<button disabled={!!busy} onClick={async()=>{
+          working('撤销中…')
+          try{
+            const ok=await window.today.undoPlan(undo)
+            remember([]);tell(ok?'已撤销本次安排。':'安排已变化或已过期，没有覆盖新的更改。')
+            window.dispatchEvent(new Event('agenda-change'));await reload();void refreshReminders()
+          }catch{tell('撤销失败，请检查日程。')}finally{working('')}
+        }}>撤销上次保存 · 2 分钟内</button>}
         {(busy||notice)&&<div className="aide-status" role="status">{busy||notice}</div>}
       </section>
       {reply&&!items.length&&<section className="glass aide-result">
@@ -270,14 +284,15 @@ export function AssistantPage({visible,request,read,report}:Props){
         </div>}
         {items.map((d,i)=>{
           const {issue,collision,alt}=context[i]
+          const study=!!d.studyKey||tasks.some(t=>t.id===d.id&&t.source==='zhiyuan')
           return <div className="aide-draft" key={i}>
             {d.quote&&<small>{items.length>1?(i+1)+' / '+items.length+'　':'原文　'}{d.quote}</small>}
-            <div className="aide-row"><input aria-label="事项名称" disabled={!!busy} maxLength={120} value={d.title} onChange={e=>update(i,{title:e.target.value})}/>
+            <div className="aide-row"><input aria-label="事项名称" disabled={!!busy||study} maxLength={120} value={d.title} onChange={e=>update(i,{title:e.target.value})}/>
               {items.length>1&&<button disabled={!!busy} onClick={()=>review(items.filter((_,k)=>k!==i))}>移除</button>}</div>
             <fieldset disabled={!!busy}>
-              <label>日期<input type="date" min={today} value={d.day} onChange={e=>update(i,{day:e.target.value})}/></label>
+              <label>日期<input disabled={study&&!d.studyKey} type="date" min={today} value={d.day} onChange={e=>update(i,{day:e.target.value})}/></label>
               <label>开始时间<input type="time" value={d.hm} onChange={e=>update(i,{hm:e.target.value,lead:e.target.value?d.lead:0,warning:''})}/></label>
-              <label>时长（分）<input type="number" min="1" max="1440" value={d.minutes||''} onChange={e=>update(i,{minutes:Number(e.target.value)})}/></label>
+              <label>时长（分）<input disabled={study} type="number" min="1" max="1440" value={d.minutes||''} onChange={e=>update(i,{minutes:Number(e.target.value)})}/></label>
               <label>提前（分）<input type="number" min="0" max="1440" disabled={!d.hm} value={d.lead} onChange={e=>update(i,{lead:Number(e.target.value)})}/></label>
             </fieldset>
             {(issue||d.warning)&&<div className="aide-warn">{issue||d.warning}</div>}
@@ -303,7 +318,8 @@ export function AssistantPage({visible,request,read,report}:Props){
           {!!t.advance&&'　·　提前 '+t.advance+' 分钟'}{t.snoozeAt&&t.snoozeAt>now.getTime()?'　·　'+hmOf(new Date(t.snoozeAt))+' 再提醒':''}</div>
         <strong>{t.title}</strong>
         <div className="aide-buttons">
-          <button className="primary" disabled={!!busy} onClick={()=>void change(t,done?'open':'done')}>{done?'恢复':'✓ 完成'}</button>
+          {t.evidenceSentAt?<small>学伴已确认 {t.evidenceMinutes?t.evidenceMinutes+" 分钟":""}</small>:<button className="primary" disabled={!!busy} onClick={()=>void change(t,done?'open':'done')}>{done?'恢复':'✓ 完成'}</button>}
+          {!done&&t.source==='zhiyuan'&&t.day>=today&&<button disabled={!!busy} onClick={()=>edit(t)}>学伴提醒</button>}
           {!done&&t.source!=='zhiyuan'&&<button disabled={!!busy} onClick={()=>edit(t)}>调整</button>}
           {t.memoId&&<button onClick={()=>read(t.memoId!)}>原笔记</button>}
           {!done&&t.source!=='zhiyuan'&&(confirm===t.id?<><button className="danger" disabled={!!busy} onClick={()=>void change(t,'dismissed')}>确认取消</button>

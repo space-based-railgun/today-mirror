@@ -731,7 +731,7 @@ export function listMemos(): Memo[] {
   if (!db) throw Error('存储未就绪')
   flushMemos()
   const rows = db.prepare('SELECT * FROM memos ORDER BY pinned DESC, updated_at DESC').all()
-  const linked = new Set(db.prepare('SELECT DISTINCT memo_id FROM tasks WHERE memo_id IS NOT NULL').all().map(r=>r.memo_id))
+  const linked = new Set(db.prepare("SELECT DISTINCT memo_id FROM tasks WHERE memo_id IS NOT NULL AND status!='dismissed'").all().map(r=>r.memo_id))
   return rows.map(r => {
     const { title, body, capture } = JSON.parse(decryptField(String(r.content_enc)))
     if (capture?.candidate && linked.has(r.id)) capture.candidate = false
@@ -882,6 +882,10 @@ export function addZhiyuanTask(input: ZhiyuanTaskInput): { id: number; created: 
   return { id: Number(res.lastInsertRowid), created: true, duplicateTitle: false }
 }
 
+export function getLinkedStudy(key:string){
+  const row=db?.prepare("SELECT id FROM tasks WHERE external_id=? AND source='zhiyuan' AND status!='dismissed' LIMIT 1").get(key)
+  return row?getTaskById(Number(row.id)):null
+}
 export function getTaskById(id: number): import('../../../shared/types').TaskItem | null {
   if (!db) return null
   const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as unknown as
@@ -1038,9 +1042,29 @@ export function agendaTasks():TaskItem[]{
   return (rows as unknown as Parameters<typeof taskRow>[0][]).map(taskRow)
 }
 
+let undoState:{ids:number[];before:(TaskItem|null)[];after:string;expires:number}|undefined
+export function undoPlan(ids:number[]){
+  const u=undoState
+  if(!db||!u||u.expires<Date.now()||JSON.stringify(ids)!==JSON.stringify(u.ids)||
+    u.after!==JSON.stringify(u.ids.map(getTaskById)))return false
+  db.exec('BEGIN IMMEDIATE')
+  try{
+    for(const [i,id] of u.ids.entries()){
+      const old=u.before[i]
+      if(!old)db.prepare("DELETE FROM tasks WHERE id=? AND status='open'").run(id)
+      else db.prepare('UPDATE tasks SET day=?,title_enc=?,remind_at=?,advance=?,est_minutes=?,memo_id=?,source=?,notified_day=?,snooze_at=? WHERE id=?')
+        .run(old.day,encryptField(old.title),old.remindAt??null,old.advance??0,old.estMinutes??null,old.memoId??null,old.source,old.notifiedDay??null,old.snoozeAt??null,id)
+    }
+    db.exec('COMMIT')
+    undoState=undefined
+    return true
+  }catch(e){db.exec('ROLLBACK');throw e}
+}
+
 export function scheduleTasks(drafts:AgendaDraft[]){
   if(!db||!Array.isArray(drafts)||!drafts.length||drafts.length>12)throw Error('安排数量无效')
   const ids:number[]=[]
+  const before:(TaskItem|null)[]=[]
   db.exec('BEGIN IMMEDIATE')
   try{
     for(const d of drafts){
@@ -1049,16 +1073,29 @@ export function scheduleTasks(drafts:AgendaDraft[]){
       if(d.memoId && (typeof d.memoId!=='string'||!db.prepare('SELECT 1 FROM memos WHERE id=?').get(d.memoId)))throw Error('关联的备忘录已删除')
       const title=sanitizeText(d.title.trim(),120).text
       const existing=d.id===undefined?null:getTaskById(d.id)
-      if(d.id!==undefined && (!existing||existing.status!=='open'||existing.source==='zhiyuan'||ids.includes(d.id)))throw Error('任务已变化，请刷新')
+      if(d.id!==undefined && (!existing||existing.status!=='open'||ids.includes(d.id)))throw Error('任务已变化，请刷新')
+      before.push(existing)
+      if(existing?.source==='zhiyuan'){
+        if(d.day!==existing.day||d.title!==existing.title||d.minutes!==(existing.estMinutes??30)||!d.hm||
+          (existing.dueAt&&+new Date(d.day+'T'+d.hm)+d.minutes*60000>existing.dueAt))throw Error('学伴只允许调整截止前的本地提醒')
+        db.prepare('UPDATE tasks SET remind_at=?, advance=?, notified_day=NULL,snooze_at=NULL WHERE id=?').run(d.hm,d.lead,existing.id)
+        ids.push(existing.id)
+        continue
+      }
       if(listTasks(d.day).some(t=>t.id!==d.id&&sameTitle(t.title)===sameTitle(title)&& (t.remindAt??'')===d.hm))throw Error('同一时刻已有同名安排，请检查')
+      if(d.studyKey!==undefined&&(existing||!/^v2:[a-f0-9]{64}$/.test(d.studyKey)||typeof d.subject!=='string'||
+          db.prepare("SELECT id FROM tasks WHERE external_id=? AND status!='dismissed'").get(d.studyKey)))throw Error('学伴计划已安排或无效')
       const id=existing?.id??addTask(d.day,title,'manual',d.hm||undefined)
       db.prepare(`UPDATE tasks SET day=?, title_enc=?, remind_at=?, advance=?, est_minutes=?, memo_id=?,
         source='manual', notified_day=NULL,snooze_at=NULL WHERE id=?`)
         .run(d.day,encryptField(title),d.hm||null,d.lead,d.minutes,d.memoId??null,id)
+      if(d.studyKey)db.prepare("UPDATE tasks SET source='zhiyuan',external_id=?,subject=? WHERE id=?").run(d.studyKey,d.subject!.slice(0,40),id)
       db.prepare('UPDATE reminders SET dismissed=1 WHERE task_id=?').run(id)
       ids.push(id)
     }
+    const after=JSON.stringify(ids.map(getTaskById))
     db.exec('COMMIT')
+    undoState={ids,before,after,expires:Date.now()+120000}
     return ids
   }catch(e){db.exec('ROLLBACK');throw e}
 }

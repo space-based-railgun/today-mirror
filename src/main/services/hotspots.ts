@@ -1,6 +1,6 @@
 // 外部热点聚合：公开热榜/RSS 接口，10s 超时，去重聚类，仅存标题/链接/概述/来源/抓取时间
 import type { HotspotItem, HotspotSnapshot } from '../../../shared/types'
-import { todayStr } from './config'
+import { todayStr, getConfig } from './config'
 import { saveHotspots, getHotspots } from './store'
 import { audit } from './audit'
 import { reminders } from './reminders'
@@ -22,7 +22,7 @@ interface Source {
 
 async function httpGet(url: string, timeoutMs = 10000): Promise<string> {
   const res = await fetch(url, {
-    headers: { 'User-Agent': UA, Accept: 'application/json, application/rss+xml, application/atom+xml, text/xml, */*' },
+    headers: { 'User-Agent': UA, Accept: 'application/json, application/rss+xml, text/xml, */*' },
     signal: AbortSignal.timeout(timeoutMs)
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -47,19 +47,6 @@ function parseRss(xml: string): RawItem[] {
     const title = stripCdata(pick(/<title>([\s\S]*?)<\/title>/, b))
     const link = stripCdata(pick(/<link>([\s\S]*?)<\/link>/, b))
     const descRaw = stripCdata(pick(/<description>([\s\S]*?)<\/description>/, b))
-    if (!title) continue
-    items.push({ title, url: link, desc: descRaw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 120) })
-  }
-  return items
-}
-
-function parseAtom(xml: string): RawItem[] {
-  const items: RawItem[] = []
-  const blocks = xml.match(/<entry[\s\S]*?<\/entry>/g) ?? []
-  for (const b of blocks.slice(0, 20)) {
-    const title = stripCdata(pick(/<title>([\s\S]*?)<\/title>/, b))
-    const link = pick(/<link[^>]*href="([^"]+)"/, b)
-    const descRaw = stripCdata(pick(/<summary[^>]*>([\s\S]*?)<\/summary>/, b))
     if (!title) continue
     items.push({ title, url: link, desc: descRaw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 120) })
   }
@@ -99,13 +86,6 @@ const SOURCES: Source[] = [
     kind: 'tech',
     async fetch() {
       return parseRss(await httpGet('https://www.ithome.com/rss/'))
-    }
-  },
-  {
-    name: '36氪',
-    kind: 'tech',
-    async fetch() {
-      return parseAtom(await httpGet('https://36kr.com/feed'))
     }
   },
   {
@@ -186,8 +166,9 @@ export async function fetchExternalHotspots(): Promise<HotspotSnapshot> {
   const failed: { source: string; error: string }[] = []
   const raws: Array<{ item: RawItem; source: Source; order: number }> = []
 
+  const enabled = SOURCES.filter(s=>!getConfig().hiddenFeeds?.includes(s.name))
   await Promise.allSettled(
-    SOURCES.map(async (s) => {
+    enabled.map(async (s) => {
       try {
         const items = await s.fetch()
         items.forEach((item, i) => raws.push({ item, source: s, order: i }))
@@ -256,7 +237,7 @@ export async function fetchExternalHotspots(): Promise<HotspotSnapshot> {
     items,
     failedSources: failed,
     // 每源健康状态：本次抓取各源成功条数 / 失败原因
-    sourceStats: SOURCES.map((s) => {
+    sourceStats: enabled.map((s) => {
       const count = raws.filter((r) => r.source.name === s.name).length
       const fail = failed.find((f) => f.source === s.name)
       return { name: s.name, kind: s.kind, ok: count > 0, count, error: fail?.error }
@@ -276,6 +257,21 @@ export async function fetchExternalHotspots(): Promise<HotspotSnapshot> {
   return snap
 }
 
-export function getExternalSnapshot(): HotspotSnapshot | null {
-  return getHotspots(todayStr(), 'external')
+export const feedNames = SOURCES.map(s=>s.name)
+
+export function getExternalSnapshot(day = todayStr()): HotspotSnapshot | null {
+  const activeSources=new Set(feedNames.filter(name=>!getConfig().hiddenFeeds?.includes(name)))
+  const snap = getHotspots(day, 'external')
+  if (!snap) return null
+
+  // 旧缓存中的聚合条目只保留了一个链接，无法拆分出各源的原始链接。
+  const ranks = { politics: 0, tech: 0, general: 0 }
+  return {
+    ...snap,
+    items: snap.items
+      .filter(item => item.source.split('+').every(name => activeSources.has(name)))
+      .map(item => ({ ...item, rank: ++ranks[item.sourceKind] })),
+    sourceStats: snap.sourceStats?.filter(s => activeSources.has(s.name)),
+    failedSources: snap.failedSources.filter(f => activeSources.has(f.source))
+  }
 }

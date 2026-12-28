@@ -1,3 +1,4 @@
+import {PulsePanel} from '../components/Pilot'
 import { useEffect, useState } from 'react'
 import type { ReportData, UsagePeriod, UsageReport } from '../../../../shared/types'
 import { dateKey, shiftDate, weekStart } from '../../../../shared/usage'
@@ -94,6 +95,7 @@ export function ReportPage({initialDay,plan}:{initialDay?:string;plan:(r:DeskReq
       </div>
       {(status || busy) && <div role="status" className="use-status">{busy?'正在处理…':status}</div>}
       {usage&&<ReportGuide r={usage} plan={plan}/>}
+      {usage&&<PulsePanel r={usage} plan={plan}/>}
       {usage ? <UsageBoard key={mode+day} r={usage} open={d=>go(d,'day')}/> :
         !status && <div className="use-empty">正在读取用时…</div>}
       {week && usage && <div className="use-muted">周一至周日为一周。每周日 21:00 起，今日镜运行时会自动导出当周的 Markdown 总结。</div>}

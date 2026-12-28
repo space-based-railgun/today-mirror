@@ -1,3 +1,4 @@
+import {useApp} from '../state'
 import { useEffect, useState } from 'react'
 import type { HotspotSnapshot } from '../../../../shared/types'
 import { api } from '../api'
@@ -9,6 +10,9 @@ const KIND_TABS = [
 ] as const
 
 export function ExternalHotspotPanel() {
+  const {snap:app,refresh}=useApp()
+  const disabled=app?.config.hiddenFeeds??[]
+  const [changing,change]=useState(false)
   const [snap, setSnap] = useState<HotspotSnapshot | null>(null)
   const [tab, setTab] = useState<(typeof KIND_TABS)[number]['key']>('politics')
   const [loading, setLoading] = useState(false)
@@ -50,25 +54,21 @@ export function ExternalHotspotPanel() {
           </button>
         ))}
       </div>
-      {snap?.sourceStats?.length ? (
-        <div style={{ marginBottom: 8, display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-          {snap.sourceStats.map((s) => (
-            <span
-              className={`chip ${s.ok ? 'ok' : 'bad'}`}
-              key={s.name}
-              title={s.ok ? `${s.kind === 'politics' ? '时政' : s.kind === 'tech' ? '科技' : '综合'}源 · 本次 ${s.count} 条` : `失败原因：${s.error ?? '未知'}`}
-            >
-              {s.name} {s.ok ? `✓${s.count}` : '✗'}
-            </span>
-          ))}
-        </div>
-      ) : snap && snap.failedSources.length > 0 ? (
-        <div style={{ marginBottom: 6, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {snap.failedSources.map((f) => (
-            <span className="chip bad" key={f.source} title={f.error}>{f.source} 失败</span>
-          ))}
-        </div>
-      ) : null}
+      <details className="feed-pick">
+        <summary>管理来源 · {(app?.feeds??[]).filter(n=>!disabled.includes(n)).length} 个已启用
+          {!!snap?.failedSources.length&&'　·　'+snap.failedSources.length+' 个暂不可用'}</summary>
+        {app?.feeds.map(name=>{
+          const stat=snap?.sourceStats?.find(v=>v.name===name)
+          return <label key={name} title={stat?.error}><input type="checkbox" disabled={changing||loading} checked={!disabled.includes(name)} onChange={async e=>{
+            change(true)
+            try{
+              await api.setGeneral({hiddenFeeds:e.target.checked?disabled.filter(n=>n!==name):[...disabled,name]})
+              await refresh();await load(false)
+            }finally{change(false)}
+          }}/>{name} {stat?(stat.ok?'· '+stat.count+' 条':'· 暂不可用'):''}</label>
+        })}
+        <p>关闭后停止请求。重新开启后点击刷新获取最新内容。</p>
+      </details>
       {items.length === 0 ? (
         <div className="empty-hint">{loading ? '正在抓取公开热榜…' : loaded ? '该分类暂无热点。' : ''}</div>
       ) : (

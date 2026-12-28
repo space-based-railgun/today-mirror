@@ -194,15 +194,16 @@ function tick(onDayChange: () => void): void {
   if (flags.tomorrowDay !== day && hmCompare(now, '20:00') >= 0) {
     flags.tomorrowDay = day
     const tomorrow = nextDayStrOf(day)
-    const list = futureTasks(day, tomorrow).filter((t) => t.day === tomorrow)
-    if (list.length) {
-      reminders.push({
-        kind: 'task',
-        level: 'important',
-        title: '明日提醒',
-        body: `明天有 ${list.length} 项安排：` + list.slice(0, 3).map((t) => `${t.remindAt} ${t.title}`).join(' ｜ ') + (list.length > 3 ? ' 等' : ''),
-        solutions: ['打开任务可提前核对时间、时长或提前提醒量', '明天到点会再次以醒目提醒通知你']
-      })
+    const rows=agendaTasks()
+    const done=rows.filter(t=>t.status==='done'&&t.doneAt&&todayStr(new Date(t.doneAt))===day)
+    const left=rows.filter(t=>t.status==='open'&&t.day===day)
+    const list=rows.filter(t=>t.status==='open'&&t.day===tomorrow)
+    if(done.length||left.length||list.length){
+      const first=list.find(t=>t.remindAt)??list[0]
+      reminders.push({kind:'digest',title:'晚间复盘 · 明日安排',
+        body:'今天完成 '+done.length+' 项，还有 '+left.length+' 项待办。'+
+          (first?'明天共 '+list.length+' 项，先做 '+(first.remindAt||'')+' '+first.title+'。':'明天还没有固定安排。'),
+        solutions:[left.length?'打开首页，预览未完成事项的建议时间。':'可以在首页写下今天的复盘。']})
     }
   }
 

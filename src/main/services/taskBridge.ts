@@ -19,6 +19,7 @@ import {
   markTaskEvidence,
   setTaskStatus
 } from './store'
+import {getConfig} from './config'
 import { buildPlan } from './plan'
 import { invalidateTop3 } from './tasks'
 import { reminders } from './reminders'
@@ -278,7 +279,7 @@ const DEAD_ATTEMPTS = 8
 
 /** 重试队列：学伴离线/端口变化时，恢复后自动补交 */
 export async function flushOutbox(): Promise<void> {
-  if (flushing) return
+  if (flushing || !getConfig().bridge?.enabled) return
   if (Date.now() - lastFlushAt < 30_000) return
   lastFlushAt = Date.now()
   flushing = true
@@ -292,6 +293,7 @@ export async function flushOutbox(): Promise<void> {
         continue
       }
       const task = payload.taskId ? getTaskById(payload.taskId) : null
+      if(!task||task.status!=='done'||task.evidenceSentAt){finishOutbox(row.id);continue}
       const dead = row.attempts + 1 >= DEAD_ATTEMPTS
       try {
         const r = await postJson(row.url, row.token, payload)

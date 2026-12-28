@@ -1,3 +1,4 @@
+import {Mini} from './components/Mini'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
@@ -9,9 +10,10 @@ import './styles/shell.css'
 import './styles/focus.css'
 import './styles/refresh.css'
 import './styles/daily.css'
+import './styles/pilot.css'
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    {window.mirrorMini?<Mini/>:<App/>}
   </React.StrictMode>
 )

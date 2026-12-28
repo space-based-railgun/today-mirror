@@ -21,6 +21,7 @@ try {
   assert.equal(frame.title, '今日镜 "\\\r\n\t😀')
   assert.equal(frame.proc, path.parse(temp).name)
   assert.equal(frame.idle, 300)
+  assert.equal(frame.full, false)
   assert.ok(frame.pid > 0 && Math.abs(frame.ts - Date.now()) < 10000)
   renameSync(temp, target)
   console.log('Win32 foreground helper built and tested:', target)

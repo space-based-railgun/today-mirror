@@ -8,7 +8,7 @@ const allNames={...names,agent:'外部 Agent',app:'应用窗口',file:'文件变
 export function origin(m:Memo) {
   const c=m.capture
   if(!c)return ''
-  return (c.ai?'AI · ':'')+c.category+' · '+allNames[c.source]+' · '+
+  return (c.ai?'AI · ':'')+(c.repeats?'出现 '+c.repeats+' 次 · ':'')+c.category+' · '+allNames[c.source]+' · '+
     new Date(c.ts).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})
 }
 

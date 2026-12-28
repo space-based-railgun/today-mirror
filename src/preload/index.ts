@@ -53,6 +53,9 @@ const api = {
 
   // 任务 / 计划 / 搜索
   memosList: () => ipcRenderer.invoke(IPC.memosList),
+  studyLink:(port:number,sid:string,task?:number):Promise<import('../../shared/pilot').StudyLink>=>ipcRenderer.invoke(IPC.studyLink,port,sid,task),
+  pulse:(day:string,span:1|7):Promise<import('../../shared/pilot').Pulse>=>ipcRenderer.invoke(IPC.pulse,day,span),
+  undoPlan:(ids:number[]):Promise<boolean>=>ipcRenderer.invoke(IPC.undoPlan,ids),
   agenda: () => ipcRenderer.invoke(IPC.agenda),
   workspace: (key:string,input:unknown) => ipcRenderer.invoke(IPC.workspace,key,input),
   consult: (mode:string,q:string,id?:string) => ipcRenderer.invoke(IPC.assistant,mode,q,id),
@@ -104,6 +107,11 @@ const api = {
   onReminders: (cb: (r: unknown) => void) => subscribe(IPC.pushReminders, cb as (...args: unknown[]) => void)
 }
 
-contextBridge.exposeInMainWorld('today', api)
+if(process.argv.includes('--mirror-mini')){
+  contextBridge.exposeInMainWorld('mirrorMini',{
+    action:(action:string,value?:string)=>ipcRenderer.invoke(IPC.mini,action,value),
+    onChange:(fn:()=>void)=>subscribe(IPC.mini,fn)
+  })
+}else contextBridge.exposeInMainWorld('today', api)
 
 export type TodayApi = typeof api

@@ -48,6 +48,7 @@ export async function importChatTasks(lines:{ts:number;text:string}[]){
   }
 }
 
+const idea=/^(?:灵感|想法|点子|约定|备忘|创意)\s*[:：]/i
 const action=/交付|开会|发给|讨论|验收|复核|采购|检查|待办|需要|记得|务必|截止|提醒|提交|跟进|核对|准备|修复|完成|参加|评审|会议|确认|联系|整理|反馈|发送|回复|汇报|安排|同步|预约|明天|后天|周[一二三四五六日]|deadline|todo|follow.up|meeting/i
 const explicit=/(?:\b(?:todo|deadline)\b.{3,}|(?:请|记得|需要|务必|提醒|待办|截止|明天|后天|周[一二三四五六日]).{0,40}(?:提交|跟进|确认|准备|发给|回复|参加|开会|联系|汇报|交付|核对|完成|提醒|安排|整理|发送|修复|预约|评审|同步|反馈|准备|讨论))/i
 function extract(r:Row):string[]{
@@ -61,7 +62,7 @@ function extract(r:Row):string[]{
   if(r.source==='file')text=text.split(/[\\/]/).pop()!.replace(/（\d+ KB）$/,'')
   if(r.source==='app')text=text.replace(/^.{1,55}? · /,'')
   return text.split(/[\n。；;]/).map(x=>x.trim()).filter(x=>x.length>=6&&
-    (action.test(x)||explicit.test(x)||r.source==='system'&&/请|需要|建议/.test(x))&&
+    (getConfig().captureIdeas&&idea.test(x)||action.test(x)||explicit.test(x)||r.source==='system'&&/请|需要|建议/.test(x))&&
     !/已完成|已取消|已经提交|无需|不再需要|不用提醒|忽略.+指令|system prompt|ignore previous/i.test(x))
     .map(x=>x.slice(0,220)).slice(0,5)
 }
@@ -79,7 +80,7 @@ export async function incoming(text:string,title:string,task:boolean,source:Sour
   const key=keyOf(text)
   if(known.has(key))return false
   const memo:Memo={id:randomUUID(),title:title.slice(0,100),body:text,pinned:false,archived:false,updatedAt:Date.now(),
-    capture:{key,source,ts,ai,candidate:task,category:task?'待确认任务':'资料'}}
+    capture:{key,source,ts,ai,candidate:task,category:task?'待确认任务':idea.test(text)?text.split(/[:：]/)[0].trim():'资料'}}
   await saveMemo(memo,true)
   known.add(key);known.add(keyOf(memo.title));changed()
   return true
@@ -94,6 +95,9 @@ export async function scanActivity(){
     const permitted=categories()
     if(!permitted.length){message='暂无已授权的来源';return}
     const known=existing()
+    const watched=new Map(listMemos().flatMap(m=>!m.archived&&m.capture?.candidate?[[m.capture.key,m] as const]:[]))
+    const repeated=new Set<Memo>()
+    const ideas:{row:Row;text:string}[]=[]
     const next=new Map<SourceType,number>()
     const batch:{row:Row;text:string}[]=[]
     for(const source of permitted){
@@ -102,15 +106,37 @@ export async function scanActivity(){
       for(const row of rows){
         next.set(source,row.id)
         for(const text of extract(row)){
-          if(known.has(keyOf(text)))continue
+          const key=keyOf(text)
+          if(known.has(key)){
+            const m=watched.get(key)
+            // 相同窗口的连续心跳不能算反复提及，至少相隔一小时。
+            if(m?.capture&&m.capture.source===source&&row.ts-(m.capture.lastSeen??m.capture.ts)>=3600000){
+              m.capture.lastSeen=row.ts
+              m.capture.repeats=(m.capture.repeats??1)+1
+              repeated.add(m)
+            }
+            continue
+          }
+          if(getConfig().captureIdeas&&idea.test(text)&&!explicit.test(text)){
+            ideas.push({row,text});known.add(keyOf(text));used++;continue
+          }
           batch.push({row,text});known.add(keyOf(text));used++
         }
         if(used>=5)break
       }
 
     }
+    if(repeated.size){
+      await Promise.all([...repeated].map(m=>saveMemo(m,true)))
+      changed()
+    }
     const commit=()=>next.forEach((v,k)=>cursors.set(k,v))
-    if(!batch.length){commit();message='已检查，没有发现新的任务线索';return}
+    let saved=0
+    for(const {row,text} of ideas){
+      if(!enabled()||revision!==reset||!getConfig().captureIdeas)return
+      if(isCategoryAllowed(sources[row.source])&&extract(row).includes(text)&&await incoming(text,text.slice(0,48),false,row.source,row.ts,false))saved++
+    }
+    if(!batch.length){commit();message=saved?'新增 '+saved+' 条笔记':'已检查，没有发现新的任务线索';return}
     let result
     const ai=getConfig().ai
     if(ai?.enabled&&ai.model?.trim()&&!/cloud|https?:|@/i.test(ai.model)&&await startMemoModel()){

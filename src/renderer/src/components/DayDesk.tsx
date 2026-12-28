@@ -1,3 +1,4 @@
+import {Compass} from './Pilot'
 import {useEffect,useRef,useState} from 'react'
 import type {Memo,TaskItem,UsageReport} from '../../../../shared/types'
 import {candidateDraft,dailyBoard,summarize,type DeskRequest} from '../../../../shared/brief'
@@ -121,6 +122,7 @@ export function DayDesk({plan,read,assistant,ask}:Props){
       {undo&&<div className="dayundo" role="status"><span>已完成 · {undo.title}</span><button className="jump" disabled={busy} onClick={()=>void mark(undo,'open')}>撤销</button></div>}
       {hint&&<small role="status">{hint}</small>}
     </div>
+    {ready&&<Compass tasks={tasks} now={now} pending={pending} plan={plan} read={read} assistant={assistant} focus={focus} recap={()=>open(true)}/>}
     {recap&&<Review close={()=>open(false)} read={read}/>}
   </section>
 }

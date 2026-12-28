@@ -49,6 +49,12 @@ export interface Exclusions {
 export interface AppConfig {
   wizardDone: boolean
   lastBriefDay?: string
+  theme?: 'dark'|'light'|'system'
+  quickKey?: boolean
+  orb?: boolean
+  autoQuiet?: boolean
+  hiddenFeeds?: string[]
+  captureIdeas?: boolean
   master: boolean
   categories: CategoryMap
   exclusions: Exclusions
@@ -236,6 +242,8 @@ export type PrivacyState = 'on' | 'paused' | 'off'
 export type CollectorState = 'on' | 'off' | 'blocked'
 
 export interface AppSnapshot {
+  quickReady: boolean
+  feeds:string[]
   update: UpdateState
   config: AppConfig
   privacy: {
@@ -486,7 +494,7 @@ export type TaskStatus = 'open' | 'done' | 'dismissed'
 export type TaskSource = 'auto' | 'manual' | 'zhiyuan'
 export type AgendaDraft = {
   title:string; day:string; hm:string; minutes:number; lead:number
-  memoId?:string; id?:number; quote?:string; warning?:string
+  memoId?:string; id?:number; quote?:string; warning?:string; studyKey?:string; subject?:string
 }
 export type AssistantReply = {
   text:string; ai:boolean; drafts:AgendaDraft[]
@@ -522,7 +530,7 @@ export interface Memo {
   pinned: boolean
   archived: boolean
   reminder?: MemoReminder
-  capture?: { key: string; source: MemoSource|SourceType|'agent'; ts: number; category: string; ai: boolean; candidate?:boolean }
+  capture?: { repeats?:number; lastSeen?:number; key: string; source: MemoSource|SourceType|'agent'; ts: number; category: string; ai: boolean; candidate?:boolean }
 }
 
 export type MemoSource = 'text' | 'browser' | 'clipboard'
@@ -714,6 +722,7 @@ export const IPC = {
   dataMigrate: 'data:migrate',
   memosList: 'memos:list',
   agenda: 'assistant:agenda',
+  studyLink:'assistant:study',pulse: 'assistant:pulse', undoPlan:'assistant:undo', mini:'assistant:mini',
   workspace: 'assistant:workspace',
   memoIncoming: 'memos:incoming',
   snooze: 'assistant:snooze',
@@ -794,7 +803,7 @@ export function defaultConfig(): AppConfig {
   }
 }
 
-export const APP_VERSION = '0.4.0'
+export const APP_VERSION = '0.5.0'
 export type UpdateAction = 'check' | 'install' | 'cancel' | 'ready'
 export interface UpdateState {
   phase: 'idle' | 'checking' | 'latest' | 'available' | 'downloading' | 'verifying' | 'extracting' | 'restarting' | 'error'
