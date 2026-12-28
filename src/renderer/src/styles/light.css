@@ -1,0 +1,59 @@
+/* Light-mode surfaces and semantic colours shared across the desktop pages. */
+body.light{
+  --bg2:#f4f8fa;--ok:#006452;--cyan:#006554;--violet:#604192;--violet-soft:#f1ecff;
+  --warn:#8b4b08;--bad:#a22835;--dim:#425e6c;--faint:#526977;--line:#ccdce2;
+  --field:#f5f8fa;--mint:#e2f5ef;--blue:#225a91;--warm:#fff3df;--red-soft:#ffebed;
+  --border:#d8e3e8;--border-strong:#549688;--glow-violet:none
+}
+body.light.hc{--text:#081f28;--dim:#1c3740;--faint:#27424a;--border:#829ba3}
+.light .app-shell :is(input,select,textarea),.light dialog :is(input,select,textarea){color-scheme:light;border-color:var(--line)}
+.light :is(input,textarea)::placeholder{color:var(--faint);opacity:1}
+.light :is(button,input,select,textarea):focus-visible{outline:2px solid #168878;outline-offset:2px}
+body.light button:disabled:not(.daycheck){opacity:.75;cursor:default}
+.light .app-shell button.primary:disabled,.light .app-shell .aide-commit:disabled{background:#edf2f4;color:#50616c}
+.light .app-shell :is(.nav-tabs,.set-row,.aide-modes,.aide-week,.daytabs,.dayrow,.notice-tools,.memo-inline,.daylist){background:transparent}
+.light .app-shell :is(.memo-paper,.memo-paper .memo-title,.memo-paper textarea,.auto-dialog,.capture,.review-note,.daylead form,.aide-calendar .aide-task){background:#fff;color:var(--text)}
+.light .app-shell :is(.memo-item,.rail-bottom button,.aide-modes button,.daydesk .daytabs button,.use-toggle button){background:transparent;color:var(--dim)}
+.light .app-shell :is(.aide .aide-nav button,.daydesk .daytabs button,.review-note .daytabs button,.use-toggle button,.aide-modes button,.memo-tabs button)[aria-pressed=true],
+.light .app-shell .memo-items .memo-item[aria-current=true],.light .app-shell .rail nav button.selected{background:var(--cyan-soft);color:#04594c;border-color:#abdccd}
+.light .app-shell .rail nav button.selected{box-shadow:inset 3px 0 #078273}
+.light .app-shell :is(.memo-item,.rail button,.aide-modes button,.daytabs button,.quick-find section button,.use-toggle button):enabled:hover{background:var(--mint);color:#04483c}
+.light .app-shell :is(.glass,.update-panel){box-shadow:0 2px 5px #122f3f05}
+.light :is(.chip,.wiz-cell,.wx-day,.flow-step details p,.aide-draft,.memo-reminder-panel,.capture-explain,.auto-dialog pre,.agent-key,.memo-alert,.capture footer,.digest-tip,.chat-turn.assistant .chat-bubble,.r-solutions,.plan-slot,.brief-reply,.notice-entry,.report-hour,.notice-tools,.task-row:hover,.hot-item:hover,.switch-row:hover,.tl-row:hover){background:var(--field);border-color:var(--border)}
+.light .app-shell :is(.aide-offer,.aide-status,.priority-band,.brief-chip,.chat-turn.user .chat-bubble,.auto-chips .permitted,.done-ring span,.guide-next,.report-hour,.aide .aide-main .aide-offer){background:var(--mint);color:var(--cyan)}
+.light .app-shell .use-page .report-guide{background:linear-gradient(100deg,#e7f8f1,#fff 64%);border-color:#c8e5dc}
+.light .app-shell .report-guide .guide-next{background:transparent;border-color:#bedbd3}
+.light .app-shell :is(.guide-next small,.ntf-app,.flow-text small,.memo-item em.memo-tag,.memo-page .memo-origin,.memo-page .memo-ai,.daytabs .digest-start,.daylead .jump.ask-switch,.use-app small){color:var(--violet)}
+.light .app-shell :is(.report-ring span,.report-guide .guide-main small,.report-hour b,.use-overview>div:first-child strong,.aide-kicker,.daylead .jump,.aide .flow-options strong,.aide-status,.wx-now b,.notice .desk-line>span,.priority-band small,.memo-reminder-foot small){color:var(--cyan)}
+.light .app-shell :is(.report-guide p,.app-mix,.report-hour,.use-overview b,.aide-main textarea::placeholder,.flow-step details p,.auto-dialog pre,.agent-key,.memo-paper textarea,.chat-bubble){color:var(--dim)}
+.light .app-shell .memo-layout .memo-paper textarea{color:var(--text)}
+.light .app-shell :is(.aide-time,.use-archive){color:var(--blue)}
+.light .app-shell :is(.dayrow.delayed time,.dayrow em,.aide-task.late .aide-time,.aide-warn,.memo-item em,.memo-reminder-head strong,.notice.spotlight h2,.notice.spotlight .spotlight-tag,.update-panel [role=alert],.watch .alert-note,.mini-power h2 svg,.power-number strong,.power-number span,.ntf-hist-row.important .ntf-body strong,.daily-brief .brief-carry){color:var(--warn)}
+.light .app-shell :is(.notice.spotlight.level-urgent h2,.notice.spotlight.level-urgent .spotlight-tag,.memo-alert,.tl-badge,.confirm-box,.chip.bad,button.danger){color:var(--bad)}
+.light .app-shell .notice.level-important,.light .app-shell .power-number span{background:var(--warm)}
+.light .app-shell .notice.level-urgent,.light .app-shell .chip.bad{background:var(--red-soft)}
+.light .app-shell .memo-item em.memo-tag{color:var(--violet)}
+.light .app-shell .aide-main textarea::placeholder{color:var(--faint)}
+.light .app-shell .dayrow button.daycheck{background:#fff;color:transparent;border-color:#698b97}
+.light .app-shell .dayrow button.daycheck:hover{background:var(--mint);color:var(--cyan)}
+.light .app-shell .dayrow button.row-title{color:var(--text)}
+.light .app-shell :is(.use-track,.day-meter,.meters i,.rank-line i,.bar-row .btrack){background:#dfebee}
+.light .app-shell .report-ring svg circle:first-child{stroke:#dae9e6}
+.light .app-shell .report-ring svg circle:last-child{stroke:#0a816e}
+.light .app-shell :is(.activity .active-plot button,.use-page .hours button){background:transparent}
+.light .app-shell .focus-trend i:not(.gap){background:linear-gradient(#33b299,#127968)}
+.light .app-shell .week-map i:not([data-level]){background:#e5eef2}
+.light :is(.toggle,.toggle.off){background:#dfe8ec;border-color:#abc1c9}
+.light .toggle.on{background:#148373;border-color:#148373}
+.light .toggle.on::after{background:white}
+.light .app-shell .settings-page .wiz-cell{background:var(--field);border:1px solid var(--border)}
+.light .app-shell .settings-page .chip:not(.bad,.ok,.warn,.violet){background:#e7eff3;color:var(--dim)}
+.light .app-shell .app-shell-tooltip,.light [title]:hover::after{color:var(--text);background:#fff}
+.light dialog::backdrop{background:#15263259}
+.light .app-shell .quick-find [aria-selected=true]{background:var(--mint);color:var(--cyan)}
+.light .app-shell .quick-find .find-type{color:var(--cyan)}
+.light .app-shell .aide-week button[aria-pressed=true]{color:#005344;background:var(--mint)}
+.light .app-shell :is(.aide-review,.aide-launch,.link-study,.memory,.auto-dialog) :is(input,textarea,select){color:var(--text);background:var(--field)}
+.light .app-shell .daylead form button.primary:not(:disabled),.light .app-shell .aide button.primary:not(:disabled){background:#087664;border-color:#087664;color:white}
+.light .app-shell .daylead form button.primary:hover:not(:disabled),.light .app-shell .aide button.primary:hover:not(:disabled){background:#045849}
+.light .app-shell .quick-find [role=option] small{color:var(--dim)}

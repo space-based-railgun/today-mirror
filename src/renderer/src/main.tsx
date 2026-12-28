@@ -11,6 +11,7 @@ import './styles/focus.css'
 import './styles/refresh.css'
 import './styles/daily.css'
 import './styles/pilot.css'
+import './styles/light.css'
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

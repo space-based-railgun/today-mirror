@@ -26,7 +26,8 @@ function usePulse(day:string,span:1|7){
     const timer=setInterval(load,120000)
     document.addEventListener('visibilitychange',load)
     window.addEventListener('agenda-change',invalidate)
-    load()
+    // Always refresh when reopening a page. Another view may have changed the diary.
+    invalidate()
     return ()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',load);window.removeEventListener('agenda-change',invalidate)}
   },[key])
   return value?.key===key?value.r:undefined
@@ -82,7 +83,7 @@ export function PulsePanel({r,plan}:{r:UsageReport;plan:Plan}){
   const known=rows.filter(d=>d.focus!=null)
   const max=Math.max(1,...known.map(d=>d.focus!))
   const groups=new Map<string,number>()
-  for(const [k,v] of stats.apps)groups.set(bucket(k),(groups.get(bucket(k))??0)+v)
+  for(const {app,minutes} of r.total.apps)groups.set(bucket(app),(groups.get(bucket(app))??0)+minutes)
   const labels=[...groups].sort((a,b)=>b[1]-a[1])
   const colors=['#56c9af','#7d9ff2','#eab965','#af91e0','#86a1ac']
   const tomorrow=shiftDate(dateKey(new Date()),1)
@@ -100,7 +101,7 @@ export function PulsePanel({r,plan}:{r:UsageReport;plan:Plan}){
         <div className="flow-list">{labels.length?labels.map(([k,v],i)=><span key={k}><i style={{background:colors[i]}}/>{k} {duration(Math.round(v))}</span>):'没有可分类的应用明细'}</div>
       </div>
     </div>
-    <div className="pulse-line">计划兑现　{stats.planned?stats.done+' / '+stats.planned+' 项 · '+Math.round(stats.done*100/stats.planned)+'%':'暂无计划'}　·　{peak==null?'同一时段至少有 3 天专注记录后再推荐': '近 30 天有 '+stats.samples+' 天在 '+peak+' 时开始持续专注'}
+    <div className="pulse-line">计划兑现　{r.tasks.total?r.tasks.done+' / '+r.tasks.total+' 项 · '+Math.round(r.tasks.done*100/r.tasks.total)+'%':'暂无计划'}　·　{peak==null?'同一时段至少有 3 天专注记录后再推荐': '近 30 天有 '+stats.samples+' 天在 '+peak+' 时开始持续专注'}
       {peak!=null&&<button onClick={()=>plan({drafts:[{day:tomorrow,hm:String(peak).padStart(2,'0')+':00',title:'专注处理重要事项',minutes:30,lead:5}],notice:'按近 30 天持续专注的起始时段建议。请核对明天的安排。'})}>预留明天 30 分钟</button>}</div>
     {!!stats.study&&<div className="pulse-line">知源学伴 · 近 7 天　{stats.subjects.join('、')}　{stats.study} 项复习 · 已确认 {stats.accepted} 项{stats.minutes>0?" · 有效片段 "+stats.minutes+" 分钟":""}
       <button onClick={()=>plan({drafts:[{day:tomorrow,title:'回顾学伴错题和薄弱点',minutes:25,hm:'',lead:0}],fit:true,notice:'仅建立本机复习计划，不写入学习积分。'})}>安排复习</button></div>}
