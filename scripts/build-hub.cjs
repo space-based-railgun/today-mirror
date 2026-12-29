@@ -1,0 +1,20 @@
+const {execFileSync}=require('node:child_process')
+const {mkdirSync,renameSync,rmSync}=require('node:fs')
+const path=require('node:path')
+const assert=require('node:assert/strict')
+const root=path.resolve(__dirname,'..'),dir=path.join(root,'native','bin')
+const temp=path.join(dir,'hub-'+process.pid+'.exe')
+mkdirSync(dir,{recursive:true})
+try {
+  execFileSync(process.env.CXX||'g++',['-std=c++17','-O2','-Wall','-Wextra','-static','-s','native/hub.cpp','-o',temp,'-liphlpapi','-lole32','-luuid'],
+    {cwd:root,stdio:'inherit',windowsHide:true})
+  const run=(args)=>execFileSync(temp,args,{encoding:'utf8',windowsHide:true,timeout:7000,stdio:['ignore','pipe','pipe']})
+  const row=JSON.parse(run(['--once']))
+  assert.ok(row.ram>0&&row.available<=row.ram&&row.drives.every(x=>x.capacity>=x.free))
+  assert.ok(row.cpu===null||row.cpu>=0&&row.cpu<=100)
+  assert.ok(!row.audio||row.audio.volume>=0&&row.audio.volume<=100)
+  for(const args of [['--volume','101'],['--mute','-1'],['--volume','abc']])
+    assert.throws(()=>run(args),e=>e.status===2)
+  console.log('System overview OK',{drives:row.drives.length,net:!!row.net,audio:!!row.audio,battery:row.battery>=0})
+  renameSync(temp,path.join(dir,'hub.exe'))
+}finally{rmSync(temp,{force:true})}

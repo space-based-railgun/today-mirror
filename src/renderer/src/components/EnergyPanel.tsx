@@ -3,6 +3,7 @@ import type { EnergyToday, PowerSample } from '../../../../shared/types'
 import { api } from '../api'
 import { useApp } from '../state'
 import { Icon, type ViewKey } from './TopBar'
+import {Hub} from './Hub'
 
 const watts=(value?:number|null)=>value==null?'—':value.toFixed(1)+' W'
 const pct=(value?:number|null)=>value==null?'—':Math.round(value)+'%'
@@ -74,6 +75,10 @@ function ProcessList({s}:{s:PowerSample|null}){
 }
 
 export function EnergyPanel({go,compact=false}:{go:(v:ViewKey)=>void;compact?:boolean}){
+  const stats=<EnergyStats compact={compact} go={go}/>
+  return compact?stats:<Hub>{stats}</Hub>
+}
+function EnergyStats({go,compact}:{go:(v:ViewKey)=>void;compact:boolean}){
   const {snap,refresh}=useApp()
   const [data,setData]=useState<EnergyToday|null>(null)
   const [live,setLive]=useState<PowerSample|null>(null)
@@ -110,8 +115,8 @@ export function EnergyPanel({go,compact=false}:{go:(v:ViewKey)=>void;compact?:bo
     {meters}
     <div className="desk-line"><small>电池　{battery}</small><small>今日　{valid?data!.whTotal.toFixed(2)+' Wh':'—'}</small></div>
   </section>
-  return <div className="view-scroll"><div className="desk">
-    <div className="page-heading"><h1>轻能管家</h1><span>{enabled?active?data?.message:'采集已暂停或总开关已关':'能耗采样已关闭'}</span>
+  return <div>
+    <div className="page-heading"><span>{enabled?active?data?.message:'采集已暂停或总开关已关':'能耗采样已关闭'}</span>
       <select aria-label="采样间隔" value={interval} onChange={e=>void api.setGeneral({energy:{intervalSec:Number(e.target.value)}}).then(refresh)}>
         {[...new Set([2,5,10,15,30,interval])].sort((a,b)=>a-b).map(v=><option value={v} key={v}>每 {v} 秒</option>)}
       </select>
@@ -149,5 +154,5 @@ export function EnergyPanel({go,compact=false}:{go:(v:ViewKey)=>void;compact?:bo
         <SystemWatch s={s}/>
       </aside>
     </div>
-  </div></div>
+  </div>
 }

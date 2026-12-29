@@ -1,7 +1,7 @@
 export type Point={x:number;y:number}
 export type Area=Point&{width:number;height:number}
 export type MiniMode='menu'|'note'|'translate'|'ask'|'summary'|'closed'
-export type MiniTarget='find'|'assistant'|'inbox'|'report'|'memo'|'settings'
+export type MiniTarget='find'|'assistant'|'inbox'|'report'|'memo'|'settings'|'energy'
 export type MiniState={mode:MiniMode;right:boolean;bottom:boolean;theme?:string;ai:boolean;hm?:string;title?:string;answer?:string;error?:string}
 export const orbSize=58
 export function placeOrb(p:Point,a:Area){

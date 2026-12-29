@@ -41,7 +41,7 @@ function Shell() {
   useEffect(()=>window.today.onTrayAction(target=>{
     if(!snap?.config.wizardDone)return
     if(target==='find'){showFind(true);return}
-    if(target==='assistant'||target==='inbox'||target==='report'||target==='memo'||target==='settings'){
+    if(target==='energy'||target==='assistant'||target==='inbox'||target==='report'||target==='memo'||target==='settings'){
       showFind(false)
       navigate(target)
     }

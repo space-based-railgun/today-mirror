@@ -31,6 +31,13 @@ const {guidance,share}=await import(pathToFileURL(join(root,'shared/guidance.ts'
 const {proposals,memoMatch,related,bucket}=await import(pathToFileURL(join(root,'shared/pilot.ts')))
 const {indexDesktop,findDesktop}=await import(pathToFileURL(join(root,'shared/desktop.ts')))
 const {miniLayout,dragPoint}=await import(pathToFileURL(join(root,'shared/mini.ts')))
+const hub=await import(pathToFileURL(join(root,'shared/hub.ts')))
+assert.deepEqual(hub.validPins(['task','task','bad','__proto__','clip']),['task','clip'])
+assert.equal(hub.validPins(hub.tools.map(t=>t[0])).length,8)
+assert.equal(hub.speed(1048576),'1.0 MB/s')
+assert.equal(hub.speed(undefined),'—')
+assert.deepEqual(hub.alerts({ac:0,battery:9,drives:[{letter:'C',free:1,capacity:100}],ram:32,available:2}).map(t=>t.action),['power','storage','task'])
+assert.deepEqual(hub.alerts({ac:1,battery:9,drives:[],ram:32,available:8}),[])
 for(const a of [{x:-1600,y:-200,width:1600,height:900},{x:0,y:0,width:1920,height:1040}]){
   for(const pt of [{x:a.x+1,y:a.y+2},{x:a.x+a.width-58,y:a.y+a.height-58},{x:a.x-450,y:a.y-100}]){
     const expanded=miniLayout(pt,a,'menu')

@@ -18,3 +18,4 @@ try {
   console.log({groups:frame.apps.length,sampleMs:frame.meta.sample_ms,scope:frame.power.scope,packageMeter:frame.power.package_w!=null,battery:frame.battery.pct!=null})
   renameSync(temp,path.join(dir,'energy.exe'))
 } finally {rmSync(temp,{force:true})}
+require('./build-hub.cjs')

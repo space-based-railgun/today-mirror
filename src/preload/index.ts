@@ -39,6 +39,9 @@ const api = {
 
   // 能耗（轻能管家内核）
   energyNow: () => ipcRenderer.invoke(IPC.energyNow),
+  hub:(action:string,value?:unknown)=>ipcRenderer.invoke(IPC.hub,action,value) as Promise<boolean>,
+  onHubFrame:(cb:(data:import('../../shared/hub').HubView|null)=>void)=>subscribe(IPC.hubFrame,cb as (...args:unknown[])=>void),
+  onHubWake:(cb:()=>void)=>subscribe(IPC.hubWake,cb),
   energyToday: () => ipcRenderer.invoke(IPC.energyToday),
   onEnergy: (cb: (s: unknown) => void) => subscribe(IPC.pushEnergy, cb as (...args: unknown[]) => void),
 

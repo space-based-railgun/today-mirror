@@ -724,6 +724,7 @@ export const IPC = {
   agenda: 'assistant:agenda',
   studyLink:'assistant:study',pulse: 'assistant:pulse', undoPlan:'assistant:undo', mini:'assistant:mini',
   desktopFind: 'desktop:find',
+  hub:'hub:action',hubFrame:'hub:frame',hubWake:'hub:wake',
   workspace: 'assistant:workspace',
   memoIncoming: 'memos:incoming',
   snooze: 'assistant:snooze',
