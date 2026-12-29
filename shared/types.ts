@@ -766,6 +766,8 @@ export const IPC = {
   openExternal: 'shell:open-external',
   chooseFile: 'dialog:choose-file',
   pushEvents: 'push:events',
+  orbMotion:'mini:motion',
+  trayAction:'tray:action',
   pushState: 'push:state',
   pushReminders: 'push:reminders'
 } as const

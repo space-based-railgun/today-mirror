@@ -39,7 +39,8 @@ import { onTaskDone, flushOutbox } from './services/taskBridge'
 import {studyLink} from './services/studyLink'
 import {desktopFind} from './services/desktop'
 import {pulse} from './services/pulse'
-import {initMini,stopMini,syncMini,blockMini,shortcutReady} from './services/mini'
+import {initMini,stopMini,syncMini,blockMini,shortcutReady,present,resetOrb,desktopTool} from './services/mini'
+import type {MiniTarget} from '../../shared/mini'
 import {undoPlan} from './services/store'
 import { Updater } from './services/updater'
 
@@ -173,23 +174,55 @@ function updateTray(): void {
   tray.setToolTip(`今日镜 — ${label}${alertActive ? ' · 有重要提醒待确认' : ''}（本机处理 · 不上传云端）`)
 }
 
-function buildTray(): void {
-  ensureTrayIcons()
-  tray = new Tray(trayIcons!.off)
+function openFromTray(target:MiniTarget){
+  showWindow()
+  const wc=win?.webContents
+  if(!wc)return
+  const send=()=>{if(!wc.isDestroyed())wc.send(IPC.trayAction,target)}
+  if(wc.isLoadingMainFrame())wc.once('did-finish-load',send)
+  else send()
+}
+function refreshTrayMenu(){
+  if(!tray)return
+  const cfg=getConfig()
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '打开今日镜', click: () => showWindow() },
+      { label: '快捷面板'+(shortcutReady()?'   Ctrl+Shift+空格':''), enabled:cfg.wizardDone, click:()=>present() },
+      { label: '搜索文件与应用',click:()=>openFromTray('find') },
+      { label: '随手记',click:()=>present('note') },
+      { label: '安排日程',click:()=>openFromTray('assistant') },
+      { label: '提醒中心',click:()=>openFromTray('inbox') },
+      { label: '桌面工具',submenu:[
+        {label:'问问今日镜',click:()=>present('ask')},
+        {label:'中英翻译',click:()=>present('translate')},
+        {label:'整理笔记',click:()=>present('summary')},
+        ...([['clip','截图'],['captions','Windows 实时字幕'],['paint','画图']] as const).map(([id,label])=>({
+          label,click:()=>{void desktopTool(id).then(ok=>{if(!ok)dialog.showErrorBox('今日镜',label+'不可用，请检查 Windows 系统组件。')})}
+        }))
+      ]},
+      { label: '显示悬浮球',type:'checkbox',checked:!!cfg.orb,enabled:cfg.wizardDone,click:item=>{
+          setGeneral({orb:item.checked});syncMini();notifyStateChange()
+      }},
+      { label:'重置悬浮球位置',click:()=>resetOrb() },
       { type: 'separator' },
       { label: '暂停 15 分钟', click: () => doPause(15) },
       { label: '暂停 30 分钟', click: () => doPause(30) },
       { label: '暂停 60 分钟', click: () => doPause(60) },
       { label: '恢复采集', click: () => doPause(0) },
       { type: 'separator' },
+      { label: '日报与周报',click:()=>openFromTray('report') },
       { label: '立即生成日报', click: () => { void generateReport(todayStr()).then(() => pushRemindersNow()) } },
+      { label:'设置',click:()=>openFromTray('settings') },
       { type: 'separator' },
       { label: '退出', click: () => app.quit() }
     ])
   )
+}
+function buildTray(): void {
+  ensureTrayIcons()
+  tray = new Tray(trayIcons!.off)
+  refreshTrayMenu()
   tray.on('click', () => showWindow())
   updateTray()
 }
@@ -322,7 +355,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.setGeneral, (_e, patch: Record<string, unknown>) => {
     setGeneral(patch as Parameters<typeof setGeneral>[0])
-    if(['orb','theme','quickKey','wizardDone'].some(k=>k in patch))syncMini()
+    if(['orb','theme','quickKey','wizardDone'].some(k=>k in patch)){syncMini();refreshTrayMenu()}
     if ('captureIdeas' in patch||'memoAutoTasks' in patch||'ai' in patch)invalidateCapture()
     // 学习联动开关变更：立即启停桥服务（默认关闭，仅回环监听）
     if (patch && typeof patch === 'object' && 'bridge' in patch) syncBridge(defaultUserDataDir)
@@ -705,9 +738,9 @@ void app.whenReady()
   syncNotifications()
   registerIpc()
   createWindow()
-  initMini(()=>win)
+  initMini(()=>win,openFromTray)
   buildTray()
-  audit('app:start', { version: APP_VERSION, dpapi: cryptoRes.fallback ? 'fallback' : 'dpapi' })
+  audit('app:start', { version: APP_VERSION,pid:process.pid,autoStart:launchedByAutoStart,dpapi: cryptoRes.fallback ? 'fallback' : 'dpapi' })
 
   if (isCryptoFallback()) {
     setTimeout(() => {

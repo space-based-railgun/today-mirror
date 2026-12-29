@@ -30,6 +30,17 @@ const {Updater}=await service('updater')
 const {guidance,share}=await import(pathToFileURL(join(root,'shared/guidance.ts')))
 const {proposals,memoMatch,related,bucket}=await import(pathToFileURL(join(root,'shared/pilot.ts')))
 const {indexDesktop,findDesktop}=await import(pathToFileURL(join(root,'shared/desktop.ts')))
+const {miniLayout,dragPoint}=await import(pathToFileURL(join(root,'shared/mini.ts')))
+for(const a of [{x:-1600,y:-200,width:1600,height:900},{x:0,y:0,width:1920,height:1040}]){
+  for(const pt of [{x:a.x+1,y:a.y+2},{x:a.x+a.width-58,y:a.y+a.height-58},{x:a.x-450,y:a.y-100}]){
+    const expanded=miniLayout(pt,a,'menu')
+    const {x,y,width,height}=expanded.bounds
+    assert.ok(x>=a.x&&y>=a.y&&x+width<=a.x+a.width&&y+height<=a.y+a.height)
+    assert.deepEqual(miniLayout(expanded.pin,a,'closed').pin,expanded.pin)
+  }
+}
+assert.equal(dragPoint({x:10,y:20},{x:1,y:2},{x:3,y:4}),null)
+assert.deepEqual(dragPoint({x:10,y:20},{x:1,y:2},{x:-11,y:16}),{x:-2,y:34})
 const desktop=indexDesktop([
   {name:'产品体验报告.pdf',aliases:'',location:'D:/资料',used:10},
   {name:'产品报告.pdf',aliases:'',location:'D:/旧资料',used:0},

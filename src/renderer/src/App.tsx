@@ -38,6 +38,14 @@ function Shell() {
   const [request,requestPlan]=useState<{id:string;title:string}|DeskRequest>()
   const [reportDay,pickDay]=useState<string>()
   const navigate=(v:ViewKey)=>{pickDay(undefined);setOpenTasks(false);setTarget(undefined);setView(v)}
+  useEffect(()=>window.today.onTrayAction(target=>{
+    if(!snap?.config.wizardDone)return
+    if(target==='find'){showFind(true);return}
+    if(target==='assistant'||target==='inbox'||target==='report'||target==='memo'||target==='settings'){
+      showFind(false)
+      navigate(target)
+    }
+  }),[snap?.config.wizardDone])
 
   useEffect(() => {
     document.body.classList.toggle('hc', !!snap?.config.highContrast)

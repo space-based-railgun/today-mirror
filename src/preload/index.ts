@@ -103,6 +103,7 @@ const api = {
   dataMigrate: (target: string) => ipcRenderer.invoke(IPC.dataMigrate, target),
 
   // 推送订阅
+  onTrayAction: (cb:(target:string)=>void)=>subscribe(IPC.trayAction,cb as (...args:unknown[])=>void),
   onEvents: (cb: (events: unknown[]) => void) => subscribe(IPC.pushEvents, cb as (...args: unknown[]) => void),
   onState: (cb: (state: unknown) => void) => subscribe(IPC.pushState, cb as (...args: unknown[]) => void),
   onReminders: (cb: (r: unknown) => void) => subscribe(IPC.pushReminders, cb as (...args: unknown[]) => void)
@@ -110,6 +111,7 @@ const api = {
 
 if(process.argv.includes('--mirror-mini')){
   contextBridge.exposeInMainWorld('mirrorMini',{
+    motion:(event:string)=>ipcRenderer.send(IPC.orbMotion,event),
     action:(action:string,value?:string)=>ipcRenderer.invoke(IPC.mini,action,value),
     onChange:(fn:()=>void)=>subscribe(IPC.mini,fn)
   })
