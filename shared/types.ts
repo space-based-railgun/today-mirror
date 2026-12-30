@@ -808,7 +808,7 @@ export function defaultConfig(): AppConfig {
   }
 }
 
-export const APP_VERSION = '0.5.0'
+export const APP_VERSION = '0.5.1'
 export type UpdateAction = 'check' | 'install' | 'cancel' | 'ready'
 export interface UpdateState {
   phase: 'idle' | 'checking' | 'latest' | 'available' | 'downloading' | 'verifying' | 'extracting' | 'restarting' | 'error'
