@@ -1,0 +1,26 @@
+.hub .care,.hub .care-pop{border-radius:15px;border:1px solid var(--hub-line);background:var(--hub-surface)}
+.hub .care{margin-top:14px;padding:11px 20px}
+.hub .care-top,.hub .care-ops,.hub .care-leaders,.hub .care-pop>div,.hub .care-awake>button{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.hub .care-top b{margin-right:9px;font-size:14px}
+.app-shell .hub .care-top button,.app-shell .hub .care-ops button,.app-shell .hub .care-pop button:not(.primary),.app-shell .hub .care-awake>button{padding:7px 13px;border-radius:9px;border:1px solid var(--hub-line);color:var(--text);background:var(--hub-tint);font-size:13px}
+.app-shell .hub .care-top button.jump{margin-left:auto;color:var(--hub-accent);border:0;background:none}
+.app-shell .hub .care-top button:hover,.app-shell .hub .care-ops button:hover,.app-shell .hub .care-top button[aria-pressed=true],.app-shell .hub .care-awake button[aria-pressed=true],.app-shell .hub .care-awake button.care-on,.app-shell .hub .care-awake>button:hover{background:var(--hub-deep);color:var(--hub-accent);border-color:var(--hub-accent)}
+.hub .care-body,.hub .care-files{margin-top:12px;padding:16px 0 6px;border-top:1px solid var(--hub-line)}
+.hub .care h3{font-size:16px;margin:0 0 6px;color:var(--hub-accent)}
+.hub .care h3[data-alert=true]{color:var(--hub-orange)}
+.hub .care-body p,.hub .care-awake p,.hub .care small,.hub .hub-filter small{color:var(--dim);font-size:13px;line-height:1.7;margin:3px 0}
+.hub .care-leaders,.hub .care-ops{margin-top:12px;font-size:13px}
+.hub .care-leaders span{display:inline-block;padding:4px 8px;background:var(--hub-tint);border-radius:7px;max-width:250px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.app-shell .hub .care-files .care-file{width:100%;display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 110px 100px 60px;text-align:right;gap:12px;padding:7px 12px;color:var(--hub-accent);background:none;border:0}
+.app-shell .hub .care-files .care-file:hover{background:var(--hub-tint)}
+.hub .care-file span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:var(--text)}
+.hub .care-awake{position:relative;margin-left:auto;z-index:6}
+.hub .care-awake>button{gap:6px}
+.app-shell .hub>.page-heading>.care-awake+small{margin-left:0}
+.hub .care-pop{width:290px;position:absolute;right:0;top:calc(100% + 10px);padding:18px;box-shadow:0 10px 36px #0003}
+.hub .care-pop>div{margin-top:12px;gap:8px;justify-content:flex-end}
+.app-shell .hub .care-pop>div button{flex:1;font-size:13px;padding:7px}
+.hub .care-pop b{font-size:15px}
+.hub .care-pop p{margin-top:8px}
+.hub .hub-filter small{margin-left:auto}
+@media(max-width:1170px){.hub .care-top{gap:6px}.app-shell .hub .care-top button{padding:7px 10px}.hub .hub-filter small{width:100%}.hub .care{padding:10px 14px}}

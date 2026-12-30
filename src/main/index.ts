@@ -39,6 +39,7 @@ import { onTaskDone, flushOutbox } from './services/taskBridge'
 import {studyLink} from './services/studyLink'
 import {desktopFind} from './services/desktop'
 import {initHub} from './services/hub'
+import {careMenu,initCare} from './services/care'
 import {pulse} from './services/pulse'
 import {initMini,stopMini,syncMini,blockMini,shortcutReady,present,resetOrb,desktopTool} from './services/mini'
 import type {MiniTarget} from '../../shared/mini'
@@ -107,6 +108,7 @@ function createWindow(): void {
     }
   })
   initHub(win)
+  initCare(win,refreshTrayMenu)
   win.once('ready-to-show', () => {
     // 开机自启静默常驻托盘：保留窗口进程接收提醒与推送，但不抢焦点
     if (!launchedByAutoStart) win?.show()
@@ -193,6 +195,7 @@ function refreshTrayMenu(){
       { label: '快捷面板'+(shortcutReady()?'   Ctrl+Shift+空格':''), enabled:cfg.wizardDone, click:()=>present() },
       { label: '搜索文件与应用',click:()=>openFromTray('find') },
       { label: '轻能管家 · 电脑控制中心',click:()=>openFromTray('energy') },
+      ...careMenu(message=>dialog.showErrorBox('轻能管家',message)),
       { label: '随手记',click:()=>present('note') },
       { label: '安排日程',click:()=>openFromTray('assistant') },
       { label: '提醒中心',click:()=>openFromTray('inbox') },

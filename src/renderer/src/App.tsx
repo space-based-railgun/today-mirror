@@ -13,10 +13,16 @@ import { AssistantPage } from './pages/AssistantPage'
 import {api} from './api'
 import {QuickFind} from './components/QuickFind'
 import {DailyBrief} from './components/DailyBrief'
+import {pinsKey} from '../../../shared/care'
+import {validPins} from '../../../shared/hub'
 
 function Shell() {
   const { snap, refresh } = useApp()
   const initialized=!!snap
+  useEffect(()=>{
+    if(!snap?.config.wizardDone)return
+    try{void window.today.care.pins(validPins(JSON.parse(localStorage.getItem(pinsKey)||'null'))).catch(()=>{})}catch{}
+  },[snap?.config.wizardDone])
   useEffect(()=>{
     if(initialized)void api.update('ready').catch(()=>{})
   },[initialized])

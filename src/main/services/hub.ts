@@ -18,7 +18,7 @@ const settings:Partial<Record<ToolId,string>>={
 }
 const helper=()=>path.join(app.getAppPath(),'native','bin','hub.exe')
 const run=promisify(execFile)
-async function tool(id:ToolId){
+export async function tool(id:ToolId){
   if(settings[id]){await shell.openExternal('ms-settings:'+settings[id]);return true}
   if(id==='clip'||id==='paint'||id==='captions')return desktopTool(id)
   if(id==='task')return !(await shell.openPath(path.join(process.env.SystemRoot||'C:\\Windows','System32','Taskmgr.exe')))

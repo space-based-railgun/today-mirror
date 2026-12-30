@@ -42,6 +42,15 @@ const api = {
   hub:(action:string,value?:unknown)=>ipcRenderer.invoke(IPC.hub,action,value) as Promise<boolean>,
   onHubFrame:(cb:(data:import('../../shared/hub').HubView|null)=>void)=>subscribe(IPC.hubFrame,cb as (...args:unknown[])=>void),
   onHubWake:(cb:()=>void)=>subscribe(IPC.hubWake,cb),
+  care:{
+    pins:(ids:string[])=>ipcRenderer.invoke(IPC.care,'pins',ids) as Promise<boolean>,
+    until:()=>ipcRenderer.invoke(IPC.care,'until') as Promise<number>,
+    keep:(minutes:number)=>ipcRenderer.invoke(IPC.care,'keep',minutes) as Promise<number>,
+    onChange:(cb:(until:number)=>void)=>subscribe(IPC.careUpdate,cb as (...args:unknown[])=>void),
+    review:()=>ipcRenderer.invoke(IPC.care,'review') as Promise<import('../../shared/care').Review>,
+    locate:(id:string)=>ipcRenderer.invoke(IPC.care,'locate',id) as Promise<boolean>,
+    clear:()=>ipcRenderer.invoke(IPC.care,'clear') as Promise<boolean>
+  },
   energyToday: () => ipcRenderer.invoke(IPC.energyToday),
   onEnergy: (cb: (s: unknown) => void) => subscribe(IPC.pushEnergy, cb as (...args: unknown[]) => void),
 

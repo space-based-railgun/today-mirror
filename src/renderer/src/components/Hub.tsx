@@ -1,6 +1,8 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {alerts,bytes,defaultPins,speed,tools,validPins,type HubView,type ToolId} from '../../../../shared/hub'
 import '../styles/hub.css'
+import {Awake,Care} from './Care'
+import {pinsKey,type Sample} from '../../../../shared/care'
 
 const shapes={
   cpu:'M5 5h14v14H5zM9 9h6v6H9zM2 9h3m-3 6h3m14-6h3m-3 6h3M9 2v3m6-3v3M9 19v3m6-3v3',
@@ -31,7 +33,7 @@ function SymbolIcon({name}:{name:keyof typeof shapes}){
   return <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={shapes[name]}/></svg>
 }
 const tabs=['电脑总览','工具箱','能耗与进程'] as const
-const pref='today.hub.pins.1'
+const pref=pinsKey
 const loadPins=()=>{try{return validPins(JSON.parse(localStorage.getItem(pref)||'null'))}catch{return [...defaultPins]}}
 const elapsed=(seconds:number)=>Math.floor(seconds/3600)+' 小时 '+Math.floor(seconds%3600/60)+' 分钟'
 const pct=(n:number|null)=>n==null?'—':Math.round(n)+'%'
@@ -49,7 +51,7 @@ export function Hub({children}:{children:ReactNode}){
   const [query,search]=useState('')
   const [group,filter]=useState('全部')
   const [view,show]=useState<HubView|null>(null)
-  const [history,track]=useState<{cpu:number;mem:number;ts:number}[]>([])
+  const [history,track]=useState<Sample[]>([])
   const [fault,failed]=useState(false)
   const [hint,tell]=useState('')
   const [preview,adjust]=useState<number>()
@@ -65,7 +67,7 @@ export function Hub({children}:{children:ReactNode}){
       if(!live)return
       show(data);failed(!data)
       if(data)track(h=>{
-        const point={cpu:data.cpu??0,mem:100-100*data.available/data.ram,ts:data.ts}
+        const point={cpu:data.cpu,mem:100-100*data.available/data.ram,ts:data.ts}
         return !h.length||point.ts-h[h.length-1].ts>5500?[point]:point.ts-h[h.length-1].ts<500?h:[...h.slice(-29),point]
       })
     })
@@ -91,6 +93,7 @@ export function Hub({children}:{children:ReactNode}){
   function save(list:ToolId[]){
     if(list.length>8){tell('最多固定 8 项，请先取消一个星标。');return}
     tell('');setPins(list)
+    void window.today.care.pins(list).catch(()=>tell('托盘工具同步失败。'))
     try{localStorage.setItem(pref,JSON.stringify(list))}catch{tell('本次调整仅在当前窗口生效。')}
   }
   const open=(id:ToolId)=>void perform('tool',id)
@@ -108,9 +111,10 @@ export function Hub({children}:{children:ReactNode}){
     </section>
     {fault&&<div className="hub-tip">设备状态读取失败，工具仍可用。<button onClick={()=>void perform('watch')}>重新连接</button></div>}
     {v&&alerts(v).map(t=><div key={t.info} className="hub-tip">{t.info}<button className="jump" onClick={()=>open(t.action)}>{t.button} →</button></div>)}
+    <Care v={v} history={history} open={open} more={()=>choose('能耗与进程')}/>
     <div className="hub-stats">
       <button onClick={()=>open('task')} title={v?.model}><span><SymbolIcon name="cpu"/>处理器</span><strong>{pct(v?.cpu??null)}</strong>
-        <small>{v?v.threads+' 线程 · 任务管理器 ↗':'读取中'}</small>{spark(history.map(h=>h.cpu),'var(--cyan)')}</button>
+        <small>{v?v.threads+' 线程 · 任务管理器 ↗':'读取中'}</small>{spark(history.flatMap(h=>h.cpu==null?[]:[h.cpu]),'var(--cyan)')}</button>
       <button onClick={()=>open('task')}><span><SymbolIcon name="memory"/>内存</span><strong>{v?pct(memory):'—'}</strong>
         <small>{v?bytes(v.ram-v.available)+' / '+bytes(v.ram):'读取中'}</small>{spark(history.map(h=>h.mem),'var(--violet)')}</button>
       <button onClick={()=>open('network')}><span><SymbolIcon name="wifi"/>网络</span><strong>{net}</strong>
@@ -159,6 +163,7 @@ export function Hub({children}:{children:ReactNode}){
   return <div className="view-scroll" ref={scroll}><div className="desk hub">
     <div className="page-heading"><h1>轻能管家</h1>
       <div className="hub-tabs">{tabs.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</div>
+      <Awake/>
       {onOverview&&<small>{v?'更新于 '+new Date(v.ts).toLocaleTimeString('zh-CN',{hour12:false}):fault?'状态不可用':'正在连接'}</small>}
     </div>
     {hint&&<div role="status" className="hub-tip">{hint}<button onClick={()=>tell('')}>知道了</button></div>}
@@ -168,7 +173,8 @@ export function Hub({children}:{children:ReactNode}){
           onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&!e.repeat&&catalog.length)open(catalog[0][0])}}/>
         <span>已固定 {pins.length} / 8</span><button className="jump" onClick={()=>save([...defaultPins])}>恢复默认</button>
       </div>
-      <div className="hub-filter">{['全部',...new Set(tools.map(t=>t[2]))].map(g=><button key={g} aria-pressed={group===g} onClick={()=>filter(g)}>{g}</button>)}</div>
+      <div className="hub-filter">{['全部',...new Set(tools.map(t=>t[2]))].map(g=><button key={g} aria-pressed={group===g} onClick={()=>filter(g)}>{g}</button>)}
+        <small>星标同步到总览和托盘 · Ctrl + K 搜工具</small></div>
       <div className="hub-catalog">{catalog.map(([id,name,category,,icon])=><div key={id}>
         <button title={'打开'+name} onClick={()=>open(id)}><SymbolIcon name={icon}/><span>{name}<small>{category}</small></span></button>
         <button aria-pressed={pins.includes(id)} aria-label={(pins.includes(id)?'取消固定':'固定')+name} title={pins.includes(id)?'取消固定':'固定到总览'}
