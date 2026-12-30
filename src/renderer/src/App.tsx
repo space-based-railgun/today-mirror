@@ -77,7 +77,7 @@ function Shell() {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-idle={view==='dashboard'&&!find&&!request&&!openTasks&&!target}>
       <TopBar snap={snap} view={view} onView={navigate} find={()=>showFind(true)} />
       <DailyBrief manual={brief} report={day=>{navigate('report');pickDay(day)}}
         plan={()=>{requestPlan({drafts:[],notice:''});navigate('assistant')}}/>

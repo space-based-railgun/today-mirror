@@ -1,5 +1,6 @@
 /** Node 24+. Only generated data in a unique temporary directory. */
 import assert from 'node:assert/strict'
+import {EventEmitter} from 'node:events'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs'
 import { registerHooks, stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -24,6 +25,32 @@ registerHooks({
 
 
 const service=name=>import(pathToFileURL(join(root,'src/main/services',name+'.ts')))
+const {idleWindow}=await service('idleWindow')
+{
+  const original=globalThis.setTimeout
+  let run,request,allowed=true,released=0
+  const frame={}
+  const page=Object.assign(new EventEmitter(),{mainFrame:frame,isDestroyed:()=>false,
+    send:(channel,token)=>{request={channel,token}}})
+  const window=Object.assign(new EventEmitter(),{webContents:page,isDestroyed:()=>false,isVisible:()=>false})
+  try{
+    globalThis.setTimeout=(fn,delay)=>{assert.equal(delay,15000);run=fn}
+    idleWindow(window,()=>allowed,()=>released++)
+    const reply=(req,senderFrame=frame)=>page.emit('ipc-message',{senderFrame},req.channel,req.token)
+    window.emit('hide');run()
+    const stale=request
+    window.emit('show');reply(stale)
+    window.emit('hide');run()
+    reply(stale);reply(request,{})
+    allowed=false;reply(request)
+    assert.equal(released,0)
+    allowed=true;reply(request);reply(request)
+    assert.equal(released,1)
+    window.emit('hide');run();window.emit('closed');reply(request)
+    assert.equal(released,1)
+  }finally{globalThis.setTimeout=original}
+  console.log('PASS: idle window, stale replies, subframes and reopen')
+}
 const {parseRelease,download,newer,lookup}=await service('release')
 const {executable,activeSlot,confirmSlot,writeJson}=await service('updateFiles')
 const {Updater}=await service('updater')

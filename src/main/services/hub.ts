@@ -92,4 +92,10 @@ export function initHub(win:BrowserWindow){
   const wake=()=>{if(visible())win.webContents.send(IPC.hubWake)}
   win.on('show',wake);win.on('restore',wake);powerMonitor.on('unlock-screen',wake);powerMonitor.on('resume',wake)
   app.on('before-quit',stop)
+  win.once('closed',()=>{
+    ipcMain.removeHandler(IPC.hub)
+    powerMonitor.off('lock-screen',stop);powerMonitor.off('suspend',stop)
+    powerMonitor.off('unlock-screen',wake);powerMonitor.off('resume',wake)
+    app.off('before-quit',stop)
+  })
 }

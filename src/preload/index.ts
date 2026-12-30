@@ -121,7 +121,21 @@ const api = {
   onReminders: (cb: (r: unknown) => void) => subscribe(IPC.pushReminders, cb as (...args: unknown[]) => void)
 }
 
-if(process.argv.includes('--mirror-mini')){
+// Keep editor state in its existing renderer. Never copy drafts into a cache.
+const miniWindow=process.argv.includes('--mirror-mini')
+let edited=false
+if(!miniWindow){
+  const mark=()=>{edited=true}
+  window.addEventListener('input',mark,true)
+  window.addEventListener('compositionstart',mark,true)
+}
+ipcRenderer.on(IPC.idleWindow,(_,token:number)=>{
+  if(!document.hidden||edited||document.querySelector('dialog[open]'))return
+  const safe=miniWindow?'.orb[data-idle="true"]':'.app-shell[data-idle="true"]'
+  if(document.querySelector(safe))ipcRenderer.send(IPC.idleWindow,token)
+})
+
+if(miniWindow){
   contextBridge.exposeInMainWorld('mirrorMini',{
     motion:(event:string)=>ipcRenderer.send(IPC.orbMotion,event),
     action:(action:string,value?:string)=>ipcRenderer.invoke(IPC.mini,action,value),

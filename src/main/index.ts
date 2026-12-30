@@ -39,7 +39,8 @@ import { onTaskDone, flushOutbox } from './services/taskBridge'
 import {studyLink} from './services/studyLink'
 import {desktopFind} from './services/desktop'
 import {initHub} from './services/hub'
-import {careMenu,initCare} from './services/care'
+import {attachCare,careMenu,initCare} from './services/care'
+import {idleWindow} from './services/idleWindow'
 import {pulse} from './services/pulse'
 import {initMini,stopMini,syncMini,blockMini,shortcutReady,present,resetOrb,desktopTool} from './services/mini'
 import type {MiniTarget} from '../../shared/mini'
@@ -50,14 +51,18 @@ let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let manager: SensorManager | null = null
 let quitting = false
+let pageReady=false
+let trayTarget:MiniTarget|undefined
+let lastBounds:Electron.Rectangle|undefined
+let maximized=false
 
 const isDev = !!process.env['VITE_DEV_SERVER_URL']
 // 登录自启：只在托盘常驻，不主动弹主窗口（点托盘/通知照常打开）
 const launchedByAutoStart = process.argv.includes(AUTO_START_FLAG)
 
-// 防瞬态字形图集损坏（曾出现整行中文显示为错误汉字、重启自愈）：
-// 禁用 GPU 着色器磁盘缓存，代价是每次启动重编译着色器（毫秒级）
-app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
+// Windows 的高分屏下默认使用软件绘制。需要硬件加速时可加 --mirror-gpu。
+if(process.platform==='win32'&&!process.argv.includes('--mirror-gpu'))app.disableHardwareAcceleration()
+else app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
@@ -89,10 +94,11 @@ function showWindow(): void {
   }
 }
 
-function createWindow(): void {
-  win = new BrowserWindow({
+function createWindow(inactive=false): void {
+  const window = new BrowserWindow({
     width: 1440,
     height: 920,
+    ...lastBounds,
     minWidth: 1120,
     minHeight: 720,
     show: false,
@@ -107,18 +113,38 @@ function createWindow(): void {
       sandbox: true
     }
   })
-  initHub(win)
-  initCare(win,refreshTrayMenu)
-  win.once('ready-to-show', () => {
-    // 开机自启静默常驻托盘：保留窗口进程接收提醒与推送，但不抢焦点
-    if (!launchedByAutoStart) win?.show()
+  win=window
+  initHub(window)
+  attachCare(window)
+  window.webContents.on('did-start-loading',()=>{pageReady=false})
+  window.once('closed',()=>{
+    if(win===window){win=null;pageReady=false;trayTarget=undefined}
   })
+  idleWindow(window,()=>!quitting&&win===window&&pageReady&&!window.isMinimized()&&!trayTarget,()=>{
+    lastBounds=window.getNormalBounds()
+    maximized=window.isMaximized()
+    window.destroy()
+  })
+  // A hidden Windows launch can consume the first show request.
+  // Retry only while the window is still hidden, never after a user close.
+  let presented=false
+  const reveal=()=>{
+    if(presented||quitting||window.isDestroyed()||window.isVisible()||window.isMinimized())return
+    presented=true
+    if(maximized)window.maximize()
+    const show=()=>inactive?window.showInactive():window.show()
+    show()
+    if(!window.isVisible()&&!window.isMinimized())show()
+  }
+  window.once('ready-to-show',reveal)
+  window.webContents.once('did-finish-load',()=>setTimeout(reveal,350))
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
   // 关闭 → 最小化到托盘（托盘常驻应用）
   win.on('close', (e) => {
+    presented=true
     if (!quitting) {
       e.preventDefault()
       win?.hide()
@@ -179,12 +205,14 @@ function updateTray(): void {
 }
 
 function openFromTray(target:MiniTarget){
+  trayTarget=target
   showWindow()
-  const wc=win?.webContents
-  if(!wc)return
-  const send=()=>{if(!wc.isDestroyed())wc.send(IPC.trayAction,target)}
-  if(wc.isLoadingMainFrame())wc.once('did-finish-load',send)
-  else send()
+  flushTrayTarget()
+}
+function flushTrayTarget(){
+  if(!pageReady||!trayTarget||!win||win.isDestroyed())return
+  win.webContents.send(IPC.trayAction,trayTarget)
+  trayTarget=undefined
 }
 function refreshTrayMenu(){
   if(!tray)return
@@ -608,6 +636,7 @@ function registerIpc(): void {
     if(!win||e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame)throw Error('窗口未就绪')
     if(!['ready','check','install','cancel'].includes(action))throw Error('无效的更新操作')
     updater.action(action)
+    if(action==='ready'){pageReady=true;flushTrayTarget()}
   })
   ipcMain.handle(IPC.autoStart, (e, enabled?: boolean) =>{
     if(!win||e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame)throw Error('窗口未就绪')
@@ -718,7 +747,10 @@ void app.whenReady()
     if (source === 'push' && !isDndNow() && (r.level === 'important' || r.level === 'urgent')) {
       win?.flashFrame(true)
       setAlertActive(true)
-      if (r.level === 'urgent') win?.showInactive()
+      if (r.level === 'urgent'){
+        if(win)win.showInactive()
+        else createWindow(true)
+      }
     }
     updateTray()
   })
@@ -743,7 +775,8 @@ void app.whenReady()
   manager.sync()
   syncNotifications()
   registerIpc()
-  createWindow()
+  initCare(()=>win,refreshTrayMenu)
+  if(!launchedByAutoStart&&!win)createWindow()
   initMini(()=>win,openFromTray)
   buildTray()
   audit('app:start', { version: APP_VERSION,pid:process.pid,autoStart:launchedByAutoStart,dpapi: cryptoRes.fallback ? 'fallback' : 'dpapi' })

@@ -37,10 +37,17 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
     const offRem = api.onReminders(() => {
       void refreshReminders()
     })
-    const t = setInterval(() => void refreshReminders(), 15000)
+    const resume=()=>{
+      if(document.hidden)return
+      void refresh()
+      void refreshReminders()
+    }
+    document.addEventListener('visibilitychange',resume)
+    const t = setInterval(() => {if(!document.hidden)void refreshReminders()}, 15000)
     return () => {
       offState()
       offRem()
+      document.removeEventListener('visibilitychange',resume)
       clearInterval(t)
     }
   }, [refresh, refreshReminders])

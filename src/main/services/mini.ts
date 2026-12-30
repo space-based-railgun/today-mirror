@@ -10,6 +10,7 @@ import {brandIcon} from './icons'
 import {dragPoint,miniLayout,orbSize,placeOrb,type MiniMode,type MiniState,type MiniTarget,type Point} from '../../../shared/mini'
 import {quickAsk} from './quickAsk'
 import {local} from './localReply'
+import {idleWindow} from './idleWindow'
 
 const key='CommandOrControl+Shift+Space'
 let mini:BrowserWindow|null=null,blocked=false,registered=false
@@ -65,6 +66,8 @@ export function present(next:MiniMode='menu'){
     mini.webContents.setWindowOpenHandler(()=>({action:'deny'}))
     mini.webContents.on('will-navigate',e=>e.preventDefault())
     mini.on('closed',()=>{mini=null;mode='closed';drag=undefined})
+    const panel=mini
+    idleWindow(panel,()=>mini===panel&&mode==='closed'&&!busy&&!getConfig().orb,()=>panel.destroy())
     mini.on('blur',()=>{if(mode==='menu'&&!blocked)present('closed')})
     if(process.env.VITE_DEV_SERVER_URL&&!app.isPackaged)void mini.loadURL(process.env.VITE_DEV_SERVER_URL+'#mini')
     else void mini.loadFile(path.join(__dirname,'../renderer/index.html'),{hash:'mini'})

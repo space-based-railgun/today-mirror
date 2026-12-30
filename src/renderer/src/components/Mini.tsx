@@ -87,6 +87,7 @@ export function Mini(){
   if(!s)return null
   const logo=<img width="42" draggable={false} src={new URL('../../../../build/mirror.svg',import.meta.url).href} alt="今日镜"/>
   if(mode==='closed')return <button className="orb" title="单击展开 · 按住拖动" aria-label="打开快捷面板"
+    data-idle={!busy&&!Object.values(drafts).some(Boolean)&&!Object.values(answers).some(Boolean)}
     onPointerDown={e=>{
       if(!e.isPrimary||e.button!==0)return
       e.currentTarget.setPointerCapture(e.pointerId)

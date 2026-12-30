@@ -1,6 +1,7 @@
 import {app,BrowserWindow,ipcMain,powerMonitor,powerSaveBlocker,shell,type MenuItemConstructorOptions} from 'electron'
 import {randomUUID} from 'node:crypto'
 import {opendir,realpath,lstat} from 'node:fs/promises'
+import {readFileSync,writeFileSync} from 'node:fs'
 import path from 'node:path'
 import {getConfig} from './config'
 import {isTitleExcluded,isFolderExcluded} from './sensors/exclusions'
@@ -74,17 +75,30 @@ export function careMenu(fail:(message:string)=>void):MenuItemConstructorOptions
     ]}
   ]
 }
-export function initCare(win:BrowserWindow,refresh:()=>void){
+export function attachCare(win:BrowserWindow){
+  win.on('hide',forget);win.on('minimize',forget);win.on('closed',forget)
+}
+export function initCare(current:()=>BrowserWindow|null,refresh:()=>void){
+  // The tray starts before localStorage is available. Cache validated tool IDs only.
+  const file=path.join(app.getPath('userData'),'tray-tools.json')
+  let stored=false
+  try{pins=validPins(JSON.parse(readFileSync(file,'utf8')));stored=true}catch{}
   changed=()=>{
-    if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send(IPC.careUpdate,until)
+    const win=current()
+    if(win&&!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send(IPC.careUpdate,until)
     setImmediate(refresh)
   }
-  const active=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&!win.isMinimized()&&powerMonitor.getSystemIdleState(300)!=='locked'
   ipcMain.handle(IPC.care,async(e,key:string,value:unknown)=>{
-    if(win.isDestroyed()||e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame||!getConfig().wizardDone)throw Error('窗口未就绪')
+    const win=current()
+    if(!win||win.isDestroyed()||e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame||!getConfig().wizardDone)throw Error('窗口未就绪')
+    const active=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&!win.isMinimized()&&powerMonitor.getSystemIdleState(300)!=='locked'
     if(key==='pins'&&Array.isArray(value)){
       const next=validPins(value)
-      if(next.join()!==pins.join()){pins=next;refresh()}
+      const changed=next.join()!==pins.join()
+      if(changed||!stored){
+        try{writeFileSync(file,JSON.stringify(next));stored=true}catch{stored=false}
+      }
+      if(changed){pins=next;refresh()}
       return true
     }
     if(key==='until')return until
@@ -103,7 +117,6 @@ export function initCare(win:BrowserWindow,refresh:()=>void){
     throw Error('不可用的操作')
   })
   const reset=()=>{forget();if(hold!==undefined)keep(0)}
-  win.on('hide',forget);win.on('minimize',forget)
   powerMonitor.on('lock-screen',reset);powerMonitor.on('suspend',reset)
   app.on('before-quit',()=>{changed=()=>{};reset()})
 }

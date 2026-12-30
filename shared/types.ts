@@ -770,6 +770,7 @@ export const IPC = {
   pushEvents: 'push:events',
   orbMotion:'mini:motion',
   trayAction:'tray:action',
+  idleWindow:'window:idle',
   pushState: 'push:state',
   pushReminders: 'push:reminders'
 } as const
