@@ -1,9 +1,8 @@
 import type { UsageDay, UsagePeriod, UsageReport, UsageTotals } from '../../../shared/types'
 import { change, coverage, compareText, dateKey, duration, shiftDate, weekStart, usageAppName } from '../../../shared/usage'
-import { aggregateEnergy, getProfile, getUsageSamples, listReportDays, reportHead, usageTasks } from './store'
+import { aggregateEnergy, getProfile, readUsage, listReportDays, reportHead, usageTasks } from './store'
 import { archivedUsage } from './history'
 
-import { measureUsage } from './activity'
 export { measureUsage } from './activity'
 const rank = (apps: Map<string, number>) => [...apps].map(([app, minutes]) => ({app, minutes}))
   .sort((a,b) => b.minutes - a.minutes || a.app.localeCompare(b.app))
@@ -44,8 +43,8 @@ export function usageReport(day: string, mode: UsagePeriod, now = new Date()): U
     const cutoff = partial
       ? new Date(date + 'T' + now.toTimeString().slice(0,8)).getTime() + now.getMilliseconds()
       : new Date(shiftDate(date, 1) + 'T00:00:00').getTime()
-    const samples = getUsageSamples(date, cutoff)
-    if (samples.length && samples.every(s => s.idle != null)) return measureUsage(samples, cutoff)
+    const measured = readUsage(date, cutoff)
+    if (measured) return measured
     // 无法用整日归档推算截至此刻的数据。
     if (partial || !archive.has(date)) return null
     const doc = saved(date)

@@ -336,7 +336,23 @@ try {
   store.closeStore()
   store.openStore(scratch)
   assert.equal(totals().samples, 22003)
+  // Repeated cutoffs, out-of-order inserts, gaps and archive replay must agree with a fresh scan.
+  const activity = await current.load('activity')
+  const reference = baseline ? await baseline.load('activity') : activity
+  const checkUsage = t => {
+    const samples = [...store.getUsageSamples(day,t)]
+    assert.deepEqual(store.readUsage(day,t),samples.length ? reference.measureUsage(samples,t) : null)
+  }
+  for(const offset of [1,100,60000,3600000,3700000,300000,3600000,43200000])checkUsage(start+offset)
+  store.insertRawEvent({...events[0],ts:start+12345,app:'LockApp.exe',idle:false})
+  checkUsage(start+43200001)
+  const at=start+43260000
+  store.insertRawEvent({...events[0],ts:at,app:'Editor',idle:false})
+  checkUsage(at);checkUsage(at+1);checkUsage(at+90001)
+  store.insertRawEvent({...events[0],ts:at,app:'Other',idle:true})
+  checkUsage(end)
   store.deleteDayData(day)
+  assert.equal(store.readUsage(day,end),null)
   assert.equal(store.getDayHighlights(day).eventCount, 0)
   assert.equal(totals().samples, 0)
   const study = await current.load('studySegments')
@@ -353,6 +369,12 @@ try {
   assert.ok(!segment.tags.includes('化学'))
   assert.equal(study.buildDaily(day).focusMinutes, 27)
   assert.equal(store.getDayHighlights(day).focusSegments[0].minutes, 27)
+  assert.equal(store.summarizeDay(day),session.length+2)
+  assert.equal(store.summarizeDay(day),0)
+  store.insertRawEvents([session[0],{...session[0],summary:'补录'},{...session[0],ts:start+1,app:'LockApp'}])
+  assert.equal(store.summarizeDay(day),2)
+  assert.equal(store.summarizeDay(day),0)
+  checkUsage(end)
   store.clearAllSummaries()
   assert.equal(store.getDayHighlights(day).eventCount, 0)
   store.insertRawEvent(events[0])

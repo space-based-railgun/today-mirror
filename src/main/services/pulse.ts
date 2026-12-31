@@ -1,8 +1,7 @@
 import {dateKey,shiftDate,weekStart} from '../../../shared/usage'
 import type {Pulse} from '../../../shared/pilot'
-import {measureUsage} from './activity'
 import {archivedUsage} from './history'
-import {getUsageSamples,reportHead,getProfile,listTasks} from './store'
+import {readUsage,reportHead,getProfile,listTasks} from './store'
 import {setImmediate as yieldUI} from 'node:timers/promises'
 
 export async function pulse(end:string,span:1|7):Promise<Pulse>{
@@ -16,9 +15,7 @@ export async function pulse(end:string,span:1|7):Promise<Pulse>{
   for(let i=29;i>=0;i--){
     await yieldUI()
     const date=shiftDate(end,-i),cutoff=date===today?+now:new Date(shiftDate(date,1)+'T00:00:00').getTime()
-    const raw=getUsageSamples(date,cutoff)
-    const u=raw.length&&raw.every(s=>s.idle!=null)?measureUsage(raw,cutoff):
-      date<today?archivedUsage(profiles.get(date),reportHead(date)):null
+    const u=readUsage(date,cutoff)??(date<today?archivedUsage(profiles.get(date),reportHead(date)):null)
     r.trend.push({date,active:u&&!u.legacy?u.active:null,focus:u&&!u.legacy?u.focus:null})
     if(u&&!u.legacy){
       const seen=new Set<number>()

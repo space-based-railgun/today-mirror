@@ -5,7 +5,7 @@ import { app, BrowserWindow } from 'electron'
 import type { HighlightSet, HotspotItem, ReportData, ReportSection, SourceType } from '../../../shared/types'
 import { CATEGORY_META, CATEGORY_ORDER, type CategoryKey } from '../../../shared/types'
 import { computeHighlights } from './highlights'
-import { getRawEventsRange, getSummaryRows, saveReport, hasReport, getReport, getPlan, aggregateEnergy } from './store'
+import { rawEvents, summaryRows, saveReport, hasReport, getReport, getPlan, aggregateEnergy } from './store'
 import { getExternalSnapshot } from './hotspots'
 import { updateProfileDay, currentProfile } from './profile'
 import { tasksFor, seedNextDayTasks } from './tasks'
@@ -47,26 +47,45 @@ const SOURCE_LABEL: Record<string, string> = {
 export async function generateReport(day = todayStr()): Promise<ReportData> {
   const [from, to] = dayBounds(day)
   // 优先用当天原始事件；原始已被每日清理的补报场景回退到摘要行
-  const rawRows = getRawEventsRange(day, from, to)
-  const rows = rawRows.length
-    ? rawRows
-    : getSummaryRows(day).map((s) => ({
-        id: s.id,
-        ts: s.ts,
-        day,
-        source: s.source as SourceType,
-        app: s.app,
-        windowTitle: '',
-        object: (s.meta?.url as string) ?? '',
-        action: s.action,
-        summary: s.summary,
-        idle: s.meta?.focusIdle === 1,
-        sensitive: s.sensitive,
-        meta: s.meta
-      }))
-  if ((!rows.length || (!rawRows.length && rows.some(r=>r.source==='app' && r.action==='focus' &&
-      r.meta?.focusIdle == null))) && hasReport(day)) throw new Error('完整记录已清理，已保留原日报')
-  const h = computeHighlights(rows)
+  const hourBuckets = new Map<number, { count: number; apps: Map<string, number>; last: string }>()
+  const recent = new Map<SourceType,{ts:number; summaries:string[]}>()
+  const screens:string[]=[]
+  let missingIdle=false
+  function* sourceRows(){
+    let hasRaw=false
+    for(const r of rawEvents(day,from,to,false)){
+      hasRaw=true
+      yield r
+    }
+    if(hasRaw)return
+    for(const s of summaryRows(day)){
+      if(s.source==='app'&&s.action==='focus'&&s.meta?.focusIdle==null)missingIdle=true
+      yield {...s,source:s.source as SourceType,object:(s.meta?.url as string)??'',idle:s.meta?.focusIdle===1}
+    }
+  }
+  // One cursor feeds all sections. Retain only the snippets the report will display.
+  function* collect(){
+    for(const r of sourceRows()){
+      const hour = new Date(r.ts).getHours()
+      let b = hourBuckets.get(hour)
+      if(!b){b={count:0,apps:new Map(),last:''};hourBuckets.set(hour,b)}
+      b.count++
+      b.apps.set(r.app,(b.apps.get(r.app)??0)+1)
+      b.last=r.summary
+      const tail=recent.get(r.source)??{ts:r.ts,summaries:[] as string[]}
+      tail.ts=r.ts
+      tail.summaries.push(r.summary)
+      if(tail.summaries.length>2)tail.summaries.shift()
+      recent.set(r.source,tail)
+      if(r.source==='screen'){
+        screens.push(r.summary.slice(0,60))
+        if(screens.length>10)screens.shift()
+      }
+      yield r
+    }
+  }
+  const h=computeHighlights(collect())
+  if((!h.eventCount||missingIdle)&&hasReport(day))throw new Error('完整记录已清理，已保留原日报')
   const usage = usageReport(day, 'day')
   h.topApps = usage.total.apps.slice(0,8)
   h.focusSegments = usage.slots[0].current?.segments ?? []
@@ -98,15 +117,6 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
   const top5 = topItems.slice(0, 5)
 
   // ---- 时间线（按小时聚合）----
-  const hourBuckets = new Map<number, { count: number; apps: Map<string, number>; last: string }>()
-  for (const r of rows) {
-    const hour = new Date(r.ts).getHours()
-    if (!hourBuckets.has(hour)) hourBuckets.set(hour, { count: 0, apps: new Map(), last: r.summary })
-    const b = hourBuckets.get(hour)!
-    b.count++
-    b.apps.set(r.app, (b.apps.get(r.app) ?? 0) + 1)
-    b.last = r.summary
-  }
   const timelineItems: ReportSection['items'] = (() => {
     const sorted = [...hourBuckets.entries()].sort((a, b) => a[0] - b[0])
     if (sorted.length === 0) return []
@@ -142,13 +152,13 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
   // ---- 分来源摘要 ----
   const kvItems: ReportSection['items'] = []
   for (const src of ['app', 'file', 'browser', 'system', 'clipboard', 'screen', 'chat'] as const) {
-    const list = rows.filter((r) => r.source === src)
-    if (list.length === 0) continue
+    const tail=recent.get(src)
+    if (!tail) continue
     kvItems.push({
       label: SOURCE_LABEL[src],
-      value: `${list.length} 条`,
-      sub: list.slice(-2).map((r) => r.summary).join(' ｜ ').slice(0, 120),
-      ts: list[list.length - 1].ts
+      value: `${h.sourceCounts[src]} 条`,
+      sub: tail.summaries.join(' ｜ ').slice(0, 120),
+      ts: tail.ts
     })
   }
 
@@ -187,12 +197,12 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
 
   // ---- 提示与建议 ----
   const tipItems: ReportSection['items'] = []
-  const lastHour = rows.length ? new Date(rows[rows.length - 1].ts).getHours() : -1
+  const lastHour = h.eventCount ? new Date(h.lastTs).getHours() : -1
   if (h.focusSegments.some((f) => f.minutes >= 90)) tipItems.push({ label: '健康', value: '出现超过 90 分钟的连续专注段，建议设置定时休息' })
   if (lastHour >= 23) tipItems.push({ label: '作息', value: '今天活跃到深夜（23 点后仍有记录），注意休息' })
   if (h.sensitiveCount > 0) tipItems.push({ label: '隐私', value: `今天检测到 ${h.sensitiveCount} 次敏感内容（已脱敏），建议清理剪贴板历史` })
   if (h.errorCount >= 3) tipItems.push({ label: '技术', value: `系统日志出现 ${h.errorCount} 条错误/警告，建议在事件查看器中确认来源` })
-  if (rows.length === 0) tipItems.push({ label: '状态', value: '今天未采集到事件：可能处于关闭、暂停或刚启用状态' })
+  if (h.eventCount === 0) tipItems.push({ label: '状态', value: '今天未采集到事件：可能处于关闭、暂停或刚启用状态' })
   if (tipItems.length === 0) tipItems.push({ label: '状态', value: '一切正常，无特别提示' })
 
   // ---- 本地模型增强（可选）：只发送脱敏统计聚合，失败静默回退规则版 ----
@@ -210,7 +220,7 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
       hotFiles: h.hotFiles.slice(0, 3).map((f) => `${shortNameOf(f.name)} 改${f.count}次`).join('、'),
       domains: h.topDomains.slice(0, 3).map((d) => `${d.domain} ${d.count}次`).join('、'),
       planToday: (getPlan(day)?.slots ?? []).map((s) => `${s.start} ${s.title}`).join('；'),
-      screen: rows.filter((r) => r.source === 'screen').slice(-10).map((r) => r.summary.slice(0, 60)).join(' | '),
+      screen: screens.join(' | '),
       doneTasks: doneList.slice(0, 3).map((t) => t.title).join('、'),
       taskDone: doneList.length
     })
@@ -401,7 +411,7 @@ export async function generateReport(day = todayStr()): Promise<ReportData> {
   }
   report.md = renderMd(report)
   saveReport(report)
-  audit('report:generate', { day, events: rows.length })
+  audit('report:generate', { day, events: h.eventCount })
   return report
 }
 

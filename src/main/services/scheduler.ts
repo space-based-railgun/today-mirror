@@ -3,15 +3,15 @@ import { audit } from './audit'
 import { expireTodayAuths, getConfig, todayStr } from './config'
 import { hmCompare } from './time'
 import { generateReport, reportExists, generateWeeklyReport } from './report'
-import { runDailyCleanup, summarizeDay, countRawEvents, getSummaryRows, getReport, openTaskTitles, getPlan, listTasks, markTaskNotified, dueMemoAlarms, updateMemoReminder, futureTasks } from './store'
+import { runDailyCleanup, summarizeDay, countRawEvents, hasSummary, getReport, openTaskTitles, getPlan, listTasks, markTaskNotified, dueMemoAlarms, updateMemoReminder, futureTasks } from './store'
 import { describeRepeat, nextOccurrence } from '../../../shared/recurrence'
 import { shiftDate } from '../../../shared/usage'
 import { updateProfileDay } from './profile'
 import { fetchExternalHotspots } from './hotspots'
 import { reminders } from './reminders'
-import { computeHighlights } from './highlights'
-import { inactive } from './activity'
-import { getRawEventsRange, pendingRawDays, pendingAlerts, agendaTasks } from './store'
+import { FILE_NOISE_RE } from './noise'
+import { inactive, type Sample } from './activity'
+import { getUsageSamples, rankedFiles, pendingRawDays, pendingAlerts, agendaTasks } from './store'
 import { buildPlan } from './plan'
 import { setFocusMode, petSleepNudge } from './petBridge'
 import { pickTop3Tasks, autoStaleSweep, setTaskRemind } from './tasks'
@@ -166,7 +166,7 @@ function tick(onDayChange: () => void): void {
     void (async () => {
       try {
         const y = prevDayStr()
-        if (!reportExists(y) && (countRawEvents(y) > 0 || getSummaryRows(y).length > 0)) {
+        if (!reportExists(y) && (countRawEvents(y) > 0 || hasSummary(y))) {
           await generateReport(y)
           audit('report:catchup', { day: y })
           reminders.push({ kind: 'digest', title: '昨日日报已补生成', body: `发现 ${y} 有活动记录但缺日报，已自动补上（基于摘要）。` })
@@ -317,32 +317,29 @@ function memoRemindersTick(): void {
 function periodicReminders(day: string): void {
   try {
     const now = Date.now()
-    const raw = getRawEventsRange(day, now - 2 * 3600_000, now)
-    const apps = raw.filter(r => r.source === 'app' && r.action === 'focus')
-    const last = apps.at(-1)
-    const idleNow = !last || inactive(last) || now - last.ts > 90_000
-    const h = computeHighlights(raw.filter(r => r.ts >= now - 3600_000))
-    let continuous = 0
-    if (!idleNow && last) {
-      let start = last.ts
-      for (let i = apps.length - 2; i >= 0; i--) {
-        const row = apps[i]
-        if (inactive(row) || row.app !== last.app || start - row.ts > 90_000) break
-        start = row.ts
-      }
-      continuous = Math.floor((now - start) / 60000)
+    let last:Sample|undefined
+    let start=0, switches=0
+    for(const sample of getUsageSamples(day,now,now-2*3600_000,true)){
+      if(inactive(sample)){last=undefined;continue}
+      const connected=last && sample.ts-last.ts<=90000
+      if(!connected || sample.app!==last?.app)start=sample.ts
+      if(connected && last && last.ts>=now-3600_000 && sample.app!==last.app)switches++
+      last=sample
     }
+    const idleNow=!last||now-last.ts>90000
+    const continuous=idleNow?0:Math.floor((now-start)/60000)
     reminders.checkPeriodic({
       continuousFocusMin: continuous,
-      switchesLastHour: h.switchCount,
+      switchesLastHour: switches,
       hasEventsToday: countRawEvents(day) > 0
     })
 
     // 备份提醒：17:30 后且当天有高频修改的文件（每天最多一次）
     if (flags.backupDay !== day && hmCompare(hm(), '17:30') >= 0) {
-      const dayRows = getRawEventsRange(day, 0, now)
-      const dayH = computeHighlights(dayRows)
-      const hot = dayH.hotFiles[0]
+      let hot
+      for(const row of rankedFiles(day,now)){
+        if(!FILE_NOISE_RE.test(row.name)){hot=row;break}
+      }
       if (hot && hot.count >= 5) {
         flags.backupDay = day
         reminders.push({

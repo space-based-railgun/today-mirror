@@ -1,7 +1,6 @@
 import {Mini} from './components/Mini'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import App from './App'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/components.css'
@@ -15,8 +14,13 @@ import './styles/light.css'
 
 import './styles/find.css'
 import './styles/mini.css'
-createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    {window.mirrorMini?<Mini/>:<App/>}
-  </React.StrictMode>
-)
+const root=createRoot(document.getElementById('root')!)
+if(window.mirrorMini){
+  root.render(<React.StrictMode><Mini/></React.StrictMode>)
+}else{
+  void import('./App').then(({default:App})=>{
+    root.render(<React.StrictMode><App/></React.StrictMode>)
+  }).catch(()=>{
+    root.render(<div className="splash">主界面加载失败，请重新打开今日镜。</div>)
+  })
+}

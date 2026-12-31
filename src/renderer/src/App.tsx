@@ -1,20 +1,21 @@
 // 应用入口：向导 → 顶栏 + 三视图；高对比模式应用到 body
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { AppProvider, useApp } from './state'
 import { TopBar, type ViewKey } from './components/TopBar'
 import { Wizard } from './pages/Wizard'
 import { Dashboard, ToolsPage } from './pages/Dashboard'
 import { EnergyPanel } from './components/EnergyPanel'
-import { ReportPage } from './pages/ReportPage'
-import { SettingsPage } from './pages/SettingsPage'
 import type { DeskRequest } from '../../../shared/brief'
-import { MemoPage } from './pages/MemoPage'
-import { AssistantPage } from './pages/AssistantPage'
 import {api} from './api'
 import {QuickFind} from './components/QuickFind'
 import {DailyBrief} from './components/DailyBrief'
 import {pinsKey} from '../../../shared/care'
 import {validPins} from '../../../shared/hub'
+
+const ReportPage=lazy(()=>import('./pages/ReportPage').then(m=>({default:m.ReportPage})))
+const SettingsPage=lazy(()=>import('./pages/SettingsPage').then(m=>({default:m.SettingsPage})))
+const MemoPage=lazy(()=>import('./pages/MemoPage').then(m=>({default:m.MemoPage})))
+const AssistantPage=lazy(()=>import('./pages/AssistantPage').then(m=>({default:m.AssistantPage})))
 
 function Shell() {
   const { snap, refresh } = useApp()
@@ -27,6 +28,11 @@ function Shell() {
     if(initialized)void api.update('ready').catch(()=>{})
   },[initialized])
   const [view, setView] = useState<ViewKey>('dashboard')
+  // Defer editors until first use, then keep their drafts alive during navigation.
+  const [opened,markOpened]=useState({memo:false,assistant:false})
+  useEffect(()=>{
+    if(view==='memo'||view==='assistant')markOpened(old=>old[view]?old:{...old,[view]:true})
+  },[view])
   const [find,showFind]=useState(false)
   const [brief,showBrief]=useState(0)
   useEffect(()=>{
@@ -84,13 +90,15 @@ function Shell() {
       {find&&<QuickFind go={navigate} close={()=>showFind(false)}
         read={id=>{setTarget(id);setView('memo')}} plan={r=>{requestPlan(r);navigate('assistant')}}/>}
       <main className="view-area">
-        <MemoPage visible={view==='memo'} target={target} plan={(id,title)=>{requestPlan({id,title});navigate('assistant')}} openTasks={()=>{setOpenTasks(true);setView('dashboard')}}/>
-        <AssistantPage report={day=>{navigate('report');pickDay(day)}} visible={view==='assistant'} request={request} read={id=>{setTarget(id);setView('memo')}}/>
+        <Suspense fallback={null}>
+        {(view==='memo'||opened.memo)&&<MemoPage visible={view==='memo'} target={target} plan={(id,title)=>{requestPlan({id,title});navigate('assistant')}} openTasks={()=>{setOpenTasks(true);setView('dashboard')}}/>}
+        {(view==='assistant'||opened.assistant)&&<AssistantPage report={day=>{navigate('report');pickDay(day)}} visible={view==='assistant'} request={request} read={id=>{setTarget(id);setView('memo')}}/>}
         {view === 'dashboard' && <Dashboard brief={()=>showBrief(n=>n+1)} plan={r=>{requestPlan(r);navigate('assistant')}} read={id=>{setTarget(id);setView('memo')}} go={navigate} startTasks={openTasks}/>}
         {view === 'energy' && <EnergyPanel go={setView} />}
         {(view === 'inbox' || view === 'explore' || view === 'control') && <ToolsPage key={view} view={view} go={navigate} tasks={()=>{setOpenTasks(true);setView('dashboard')}} read={id=>{setTarget(id);setView('memo')}}/>}
         {view === 'report' && <ReportPage key={reportDay} initialDay={reportDay} plan={r=>{requestPlan(r);navigate('assistant')}}/>}
         {view === 'settings' && <SettingsPage />}
+        </Suspense>
       </main>
     </div>
   )

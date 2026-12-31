@@ -1,7 +1,6 @@
 // 长期画像：用每日摘要增量更新，跨天积累；结论均为规则推断
 import type { ProfileData, ProfileDay } from '../../../shared/types'
-import { getDayHighlights, getUsageSamples, getProfile, saveProfile, resetProfile, usageTasks } from './store'
-import { measureUsage } from './usage'
+import { getDayHighlights, readUsage, getProfile, saveProfile, resetProfile, usageTasks } from './store'
 import { audit } from './audit'
 import { dayBounds } from './time'
 
@@ -9,9 +8,8 @@ export function updateProfileDay(day: string): ProfileDay | null {
   const h = getDayHighlights(day)
   if (!h.eventCount) return null
   const cutoff = Math.min(dayBounds(day)[1], Date.now())
-  const samples = getUsageSamples(day,cutoff)
-  if (!samples.length || samples.some(s=>s.idle == null)) return null
-  const usage = measureUsage(samples, cutoff)
+  const usage = readUsage(day,cutoff)
+  if (!usage) return null
   const histogram = usage.hours.map(h => (h ?? 0)*60)
   const peakHour = histogram.indexOf(Math.max(...histogram))
   const pd: ProfileDay = {

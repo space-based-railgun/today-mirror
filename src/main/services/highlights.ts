@@ -3,7 +3,7 @@ import type { HighlightSet, SourceType } from '../../../shared/types'
 import type { RawRow } from './store'
 import { FILE_NOISE_RE } from './noise'
 
-import { measureUsage } from './activity'
+import { UsageAccumulator } from './activity'
 
 const SOURCE_KEYS: SourceType[] = ['app', 'file', 'browser', 'system', 'clipboard', 'screen', 'chat']
 
@@ -29,7 +29,7 @@ export function classifyTopic(domain: string, title: string): string {
 export type HighlightRow = Pick<RawRow, 'ts' | 'source' | 'app' | 'action' | 'idle' | 'sensitive' | 'object' | 'summary'>
 
 /** 从当天 raw 事件计算重点集（ts 升序） */
-export function computeHighlights(rows: HighlightRow[]): HighlightSet {
+export function computeHighlights(rows: Iterable<HighlightRow>): HighlightSet {
   const fileCounts = new Map<string, number>()
   const domainCounts = new Map<string, number>()
   const topicCounts = new Map<string, number>()
@@ -38,11 +38,13 @@ export function computeHighlights(rows: HighlightRow[]): HighlightSet {
   let firstTs = 0
   let lastTs = 0
 
-  const apps: HighlightRow[] = []
+  const apps = new UsageAccumulator()
+  let eventCount = 0
   const sourceCounts = Object.fromEntries(SOURCE_KEYS.map((k) => [k, 0])) as Record<SourceType, number>
   for (const r of rows) {
+    eventCount++
     sourceCounts[r.source] = (sourceCounts[r.source] ?? 0) + 1
-    if (r.source === 'app' && r.action === 'focus') apps.push(r)
+    if (r.source === 'app' && r.action === 'focus') apps.add(r)
     if (!firstTs || r.ts < firstTs) firstTs = r.ts
     if (r.ts > lastTs) lastTs = r.ts
     if (r.sensitive) sensitiveCount++
@@ -59,7 +61,7 @@ export function computeHighlights(rows: HighlightRow[]): HighlightSet {
     }
   }
 
-  const usage = measureUsage(apps, lastTs + 1)
+  const usage = apps.snapshot(lastTs + 1)
   const topApps = usage.apps.slice(0,8)
   const focusSegments = usage.segments ?? []
 
@@ -87,7 +89,7 @@ export function computeHighlights(rows: HighlightRow[]): HighlightSet {
     sensitiveCount,
     topDomains,
     topics,
-    eventCount: rows.length,
+    eventCount,
     firstTs,
     lastTs,
     activeHistogram: usage.hours.map(v => (v ?? 0) * 60),

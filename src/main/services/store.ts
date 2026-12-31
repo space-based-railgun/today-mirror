@@ -4,6 +4,7 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { computeHighlights, type HighlightRow } from './highlights'
 import { dayBounds } from './time'
 import { EnergyAccumulator } from './energy'
+import { UsageAccumulator, type Sample } from './activity'
 import path from 'node:path'
 import { encryptField, decryptField } from './crypto'
 import { sanitizeText } from './sanitize'
@@ -19,10 +20,13 @@ let dbFile = ''
 let eventInsert: StatementSync | undefined
 let highlights: { day: string; result: ReturnType<typeof computeHighlights> } | undefined
 let energy: EnergyAccumulator | undefined
+// Only one raw day's counters and its unfinished sample stay live.
+let liveUsage: {day:string; until:number; acc:UsageAccumulator} | undefined
 
 function resetDerivedState(): void {
   highlights = undefined
   energy = undefined
+  liveUsage = undefined
   eventInsert = undefined
 }
 
@@ -260,6 +264,7 @@ export function insertRawEvent(e: UnifiedEvent): number {
     e.meta ? JSON.stringify(e.meta) : null
   )
   highlights = undefined
+  if (liveUsage && e.source==='app' && e.action==='focus' && e.ts < liveUsage.until) liveUsage=undefined
   return Number(res.lastInsertRowid)
 }
 
@@ -289,13 +294,15 @@ export function getDayHighlights(day: string) {
     SELECT ts, source, app, action, idle, sensitive, object,
       CASE WHEN source = 'browser' AND action = 'visit' THEN summary_enc END AS summary
     FROM events_raw WHERE day = ? AND ts >= ? AND ts < ? ORDER BY ts ASC
-  `).all(day, from, to)
-  const input: HighlightRow[] = rows.map((r) => ({
-    ts: Number(r.ts), source: r.source as SourceType, app: String(r.app), action: String(r.action),
-    idle: r.idle === 1, sensitive: r.sensitive === 1, object: String(r.object ?? ''),
-    summary: r.summary ? decryptField(String(r.summary)) : ''
-  }))
-  const result = computeHighlights(input)
+  `).iterate(day, from, to)
+  function* input(): Generator<HighlightRow> {
+    for (const r of rows) yield {
+      ts: Number(r.ts), source: r.source as SourceType, app: String(r.app), action: String(r.action),
+      idle: r.idle === 1, sensitive: r.sensitive === 1, object: String(r.object ?? ''),
+      summary: r.summary ? decryptField(String(r.summary)) : ''
+    }
+  }
+  const result = computeHighlights(input())
   highlights = { day, result }
   return result
 }
@@ -345,11 +352,28 @@ export function getRawEvents(day: string, limit = 300, hour?: number): RawRow[] 
 }
 
 export function getRawEventsRange(day: string, fromTs: number, toTs: number): RawRow[] {
-  if (!db) return []
-  const rows = db
-    .prepare('SELECT * FROM events_raw WHERE day = ? AND ts >= ? AND ts < ? ORDER BY ts ASC')
-    .all(day, fromTs, toTs) as unknown as Array<Parameters<typeof rowToEvent>[0]>
-  return rows.map(rowToEvent)
+  return [...rawEvents(day, fromTs, toTs)]
+}
+
+export function* rawEvents(day:string, fromTs:number, toTs:number, titles=true):Generator<RawRow> {
+  if (!db) return
+  const columns=titles?'*':'id,ts,source,app,NULL AS title_enc,object,action,summary_enc,sensitive,idle,meta'
+  const query=db.prepare('SELECT '+columns+' FROM events_raw WHERE day = ? AND ts >= ? AND ts < ? ORDER BY ts, id')
+  for (const row of query.iterate(day,fromTs,toTs)) yield rowToEvent(row as Parameters<typeof rowToEvent>[0])
+}
+
+export function* rankedFiles(day:string,until:number){
+  if(!db)return
+  const q=db.prepare(`SELECT COALESCE(NULLIF(object,''),'(未知)') AS name, COUNT(*) AS n
+    FROM events_raw WHERE day=? AND ts>=0 AND ts<? AND source='file'
+    GROUP BY 1 HAVING COUNT(*)>=5 ORDER BY n DESC, MIN(ts), MIN(id)`)
+  for(const row of q.iterate(day,until))yield {name:String(row.name),count:Number(row.n)}
+}
+
+export function recentScreenText(day:string) {
+  if(!db)return ''
+  const rows=db.prepare("SELECT summary_enc FROM events_raw WHERE day=? AND source='screen' ORDER BY ts DESC,id DESC LIMIT 10").all(day)
+  return rows.reverse().map(row=>decryptField(String(row.summary_enc)).slice(0,60)).join(' | ')
 }
 
 export function countRawEvents(day: string): number {
@@ -359,13 +383,33 @@ export function countRawEvents(day: string): number {
 }
 
 /** 报告只读取前台采样，不读取窗口标题、正文或任务内容。 */
-export function getUsageSamples(day: string, until: number): { ts: number; app: string; idle: number | null }[] {
-  if (!db) return []
-  const raw = db.prepare("SELECT 1 FROM events_raw WHERE day=? AND source='app' AND action='focus' LIMIT 1").get(day)
+export function* getUsageSamples(day:string, until:number, from=-8640000000000000, raw=hasRawFocus(day)):Generator<Sample> {
+  if (!db) return
   const query = raw ? 'SELECT ts, app, idle FROM events_raw' :
     "SELECT ts, app, CASE WHEN json_valid(meta) THEN json_extract(meta, '$.focusIdle') END AS idle FROM events_summary"
-  return db.prepare(query + " WHERE day = ? AND source = 'app' AND action = 'focus' AND ts < ? ORDER BY ts, id")
-    .all(day, until) as unknown as { ts: number; app: string; idle: number | null }[]
+  const rows=db.prepare(query+" WHERE day=? AND source='app' AND action='focus' AND ts>=? AND ts<? ORDER BY ts,id")
+  for(const row of rows.iterate(day,from,until)) yield row as Sample
+}
+
+function hasRawFocus(day:string) {
+  return !!db?.prepare("SELECT 1 FROM events_raw WHERE day=? AND source='app' AND action='focus' LIMIT 1").get(day)
+}
+
+export function readUsage(day:string, until:number) {
+  if(!db)return null
+  const raw=hasRawFocus(day)
+  const cached=raw && liveUsage?.day===day && liveUsage.until<=until ? liveUsage : undefined
+  let acc=cached?.acc
+  // Never reuse a partly advanced cursor if iteration fails.
+  if(cached)liveUsage=undefined
+  for(const sample of getUsageSamples(day,until,cached?.until,raw)){
+    if(sample.idle==null)return null
+    acc ??= new UsageAccumulator()
+    acc.add(sample)
+  }
+  if(!acc)return null
+  if(raw && (!liveUsage||day>=liveUsage.day)) liveUsage={day,until,acc}
+  return acc.snapshot(until)
 }
 
 export function usageTasks(start: string, until: string): { done: number; total: number } {
@@ -384,38 +428,45 @@ export function pendingRawDays(before: string): string[] {
 /** 把当天 raw 转存为摘要（幂等：按 ts+source+app 去重） */
 export function summarizeDay(day: string): number {
   if (!db) return 0
-  const raws = db
-    .prepare('SELECT * FROM events_raw WHERE day = ? ORDER BY ts ASC')
-    .all(day) as unknown as Array<Parameters<typeof rowToEvent>[0]>
-  const existing = new Set(
-    (
-      db
-        .prepare('SELECT ts, source, app, action, summary_enc FROM events_summary WHERE day = ?')
-        .all(day) as Array<{ ts: number | bigint; source: string; app: string; action: string; summary_enc: string }>
-    ).map((r) => `${r.ts}|${r.source}|${r.app}|${r.action}|${decryptField(r.summary_enc).slice(0, 40)}`)
-  )
+  // Only matching timestamps can collide. Merge ordered cursors instead of retaining two days of rows.
+  const raws = rawEvents(day,-8640000000000000,8640000000000001,false)
+  const lastId = db.prepare('SELECT MAX(id) AS id FROM events_summary').get()?.id ?? 0
+  const seen = db.prepare('SELECT ts,source,app,action,summary_enc FROM events_summary WHERE day=? AND id<=? ORDER BY ts,id').iterate(day,lastId)
+  const existing=new Set<string>()
+  let stamp:number|undefined
+  let saved=seen.next()
   const ins = db.prepare(
     `INSERT INTO events_summary (day, ts, source, app, action, summary_enc, sensitive, meta)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   )
   let added = 0
-  for (const r of raws) {
-    const e = rowToEvent(r)
-    const key = `${e.ts}|${e.source}|${e.app}|${e.action}|${e.summary.slice(0, 40)}`
-    if (existing.has(key)) continue
-    ins.run(
-      day,
-      e.ts,
-      e.source,
-      e.app,
-      e.action,
-      encryptField(e.summary),
-      e.sensitive ? 1 : 0,
-      e.source === 'app' ? JSON.stringify({ ...e.meta, focusIdle: e.idle ? 1 : 0 }) : e.meta ? JSON.stringify(e.meta) : null
-    )
-    existing.add(key)
-    added++
-  }
+  try {
+    for (const e of raws) {
+      if(stamp!==e.ts){
+        existing.clear()
+        stamp=e.ts
+        while(!saved.done && Number(saved.value.ts)<=stamp){
+          const r=saved.value
+          if(Number(r.ts)===stamp)existing.add(`${r.ts}|${r.source}|${r.app}|${r.action}|${decryptField(String(r.summary_enc)).slice(0,40)}`)
+          saved=seen.next()
+        }
+      }
+      const key = `${e.ts}|${e.source}|${e.app}|${e.action}|${e.summary.slice(0, 40)}`
+      if (existing.has(key)) continue
+      ins.run(
+        day,
+        e.ts,
+        e.source,
+        e.app,
+        e.action,
+        encryptField(e.summary),
+        e.sensitive ? 1 : 0,
+        e.source === 'app' ? JSON.stringify({ ...e.meta, focusIdle: e.idle ? 1 : 0 }) : e.meta ? JSON.stringify(e.meta) : null
+      )
+      existing.add(key)
+      added++
+    }
+  } finally { seen.return?.() }
   return added
 }
 
@@ -431,10 +482,18 @@ export interface SummaryRow {
 }
 
 export function getSummaryRows(day: string): SummaryRow[] {
-  if (!db) return []
+  return [...summaryRows(day)]
+}
+
+export function hasSummary(day:string) {
+  return !!db?.prepare('SELECT 1 FROM events_summary WHERE day=? LIMIT 1').get(day)
+}
+
+export function* summaryRows(day:string):Generator<SummaryRow> {
+  if (!db) return
   const rows = db
     .prepare('SELECT * FROM events_summary WHERE day = ? ORDER BY ts ASC')
-    .all(day) as unknown as Array<{
+    .iterate(day) as unknown as Iterable<{
     id: number | bigint
     ts: number | bigint
     source: string
@@ -444,7 +503,7 @@ export function getSummaryRows(day: string): SummaryRow[] {
     sensitive: number | bigint
     meta: string | null
   }>
-  return rows.map((r) => ({
+  for (const r of rows) yield {
     id: Number(r.id),
     ts: Number(r.ts),
     source: r.source,
@@ -453,7 +512,7 @@ export function getSummaryRows(day: string): SummaryRow[] {
     summary: decryptField(r.summary_enc),
     sensitive: Number(r.sensitive) === 1,
     meta: r.meta ? (JSON.parse(r.meta) as Record<string, string | number | boolean>) : undefined
-  }))
+  }
 }
 
 // ---------- 每日清理 / 删除 ----------

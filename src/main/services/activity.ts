@@ -30,54 +30,82 @@ export function intervalEnd(current: number, next: number, cutoff: number): numb
 
 const minutes = (ms: number) => Math.round(ms / 60000)
 
-// 空闲、锁屏、系统窗口都是时间边界。不能预先删除这些行，否则时长会转嫁到上一应用。
-export function measureUsage(samples: Sample[], cutoff: number): UsageDay {
-  const hours = Array<number | null>(24).fill(null)
-  const apps = new Map<string, number>()
-  let active = 0, focus = 0, switches = 0, streak = 0
-  let prev = ''
-  let streakStart = 0
-  const segments: NonNullable<UsageDay['segments']> = []
-  const finish = () => {
-    if (streak >= 25 * 60000) {
-      focus += streak
-      segments.push({app: prev, start: streakStart, end: streakStart + streak, minutes: minutes(streak)})
-    }
-    streak = 0
-    prev = ''
+// 按时间顺序消费。只保留还没有结束时间的最后一帧，锁屏和系统窗口也会截断上一帧。
+export class UsageAccumulator {
+  private hours = Array<number | null>(24).fill(null)
+  private apps = new Map<string, number>()
+  private segments: NonNullable<UsageDay['segments']> = []
+  private active = 0
+  private focus = 0
+  private switches = 0
+  private streak = 0
+  private prev = ''
+  private streakStart = 0
+  private tail?: Sample
+
+  add(sample: Sample) {
+    if (this.tail) this.advance(this.tail, sample.ts, sample.ts)
+    this.tail = {ts: sample.ts, app: sample.app, idle: sample.idle}
   }
-  for (let i = 0; i < samples.length; i++) {
-    const {ts, app} = samples[i]
-    if (ts >= cutoff) break
-    const hour = new Date(ts).getHours()
-    hours[hour] ??= 0
-    if (inactive(samples[i])) { finish(); continue }
-    if (prev && prev !== app) { switches++; finish() }
-    if (!prev) streakStart = ts
-    const next = samples[i+1]?.ts ?? cutoff
+
+  private finish() {
+    if (this.streak >= 25 * 60000) {
+      this.focus += this.streak
+      this.segments.push({app:this.prev, start:this.streakStart, end:this.streakStart + this.streak, minutes:minutes(this.streak)})
+      this.segments.sort((a,b)=>b.minutes-a.minutes)
+      if (this.segments.length > 6) this.segments.pop()
+    }
+    this.streak = 0
+    this.prev = ''
+  }
+
+  private advance(sample: Sample, next: number, cutoff: number) {
+    const {ts,app}=sample
+    const date=new Date(ts)
+    this.hours[date.getHours()] ??= 0
+    if (inactive(sample)) { this.finish(); return }
+    if (this.prev && this.prev !== app) { this.switches++; this.finish() }
+    if (!this.prev) this.streakStart = ts
     const end = intervalEnd(ts, next, cutoff)
     const ms = Math.max(0, end - ts)
-    active += ms
-    streak += ms
-    prev = app
-    apps.set(app, (apps.get(app) ?? 0) + ms)
+    this.active += ms
+    this.streak += ms
+    this.prev = app
+    this.apps.set(app, (this.apps.get(app) ?? 0) + ms)
     let at = ts
     while (at < end) {
-      const d = new Date(at)
-      const h = d.getHours()
-      const stop = Math.min(end, d.setMinutes(60, 0, 0))
+      const h = date.getHours()
+      const stop = Math.min(end, date.setMinutes(60, 0, 0))
       if (stop <= at) break
-      hours[h] = (hours[h] ?? 0) + stop - at
+      this.hours[h] = (this.hours[h] ?? 0) + stop - at
       at = stop
     }
-    if (next - ts > 90000) finish()
+    if (next - ts > 90000) this.finish()
   }
-  finish()
-  return {
-    active: minutes(active), focus: minutes(focus), switches,
-    segments: segments.sort((a,b) => b.minutes - a.minutes).slice(0,6),
-    apps: [...apps].map(([app, ms]) => ({app, minutes: minutes(ms)})).filter(a => a.minutes > 0)
-      .sort((a,b) => b.minutes - a.minutes || a.app.localeCompare(b.app)),
-    hours: hours.map(v => v === null ? null : minutes(v))
+
+  // 快照只结算副本。下一次采样可能提前结束尾帧，也可能延长专注段。
+  snapshot(cutoff: number, next = cutoff): UsageDay {
+    const out = Object.assign(new UsageAccumulator(), this)
+    out.hours = [...this.hours]
+    out.apps = new Map(this.apps)
+    out.segments = this.segments.map(s=>({...s}))
+    if (this.tail && this.tail.ts < cutoff) out.advance(this.tail,next,cutoff)
+    out.finish()
+    return {
+      active: minutes(out.active), focus: minutes(out.focus), switches: out.switches,
+      segments: out.segments,
+      apps: [...out.apps].map(([app, ms]) => ({app, minutes: minutes(ms)})).filter(a => a.minutes > 0)
+        .sort((a,b) => b.minutes - a.minutes || a.app.localeCompare(b.app)),
+      hours: out.hours.map(v => v === null ? null : minutes(v))
+    }
   }
+}
+
+export function measureUsage(samples: Iterable<Sample>, cutoff: number): UsageDay {
+  const acc=new UsageAccumulator()
+  for (const sample of samples) {
+    if (sample.ts >= cutoff) return acc.snapshot(cutoff,sample.ts)
+    acc.add(sample)
+  }
+  return acc.snapshot(cutoff)
 }

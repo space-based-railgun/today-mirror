@@ -1,11 +1,9 @@
 // 任务服务：从当日活动提炼任务（AI 优先、规则兜底）+ 手动任务管理
 // 去重原则：同日同题（任意状态）不重复；昨日已完成的不再复活到今日/次日
 import type { HighlightSet, TaskItem } from '../../../shared/types'
-import { addTask, openTaskTitles, listTasks, getRawEventsRange, getDayHighlights, setTaskRemind as setTaskRemindInStore, setTaskStatus, listOpenTasksBefore } from './store'
-import { computeHighlights } from './highlights'
+import { addTask, openTaskTitles, listTasks, recentScreenText, getDayHighlights, setTaskRemind as setTaskRemindInStore, setTaskStatus, listOpenTasksBefore } from './store'
 import { FILE_NOISE_RE } from './noise'
 import { aiExtractTasks, aiPickTop3, type ExtractedTask } from './ai'
-import { dayBounds } from './time'
 import { todayStr } from './config'
 import { audit } from './audit'
 
@@ -104,10 +102,8 @@ export function autoStaleSweep(today: string, keepDays = 3): { swept: number; ti
 
 /** 驾驶舱按钮：AI 优先提炼并写入今天（AI 不可用回退规则）；屏幕内容摘要一并喂给模型 */
 export async function extractTasksForToday(day = todayStr()): Promise<{ added: number; candidates: string[]; ai: boolean }> {
-  const [from, to] = dayBounds(day)
-  const rows = getRawEventsRange(day, from, to)
-  const h = computeHighlights(rows)
-  const screen = rows.filter((r) => r.source === 'screen').slice(-10).map((r) => r.summary.slice(0, 60)).join(' | ')
+  const h = getDayHighlights(day)
+  const screen = recentScreenText(day)
   const ruleList: ExtractedTask[] = ruleCandidatesFromHighlights(h).map((t) => ({ title: t }))
 
   let candidates = ruleList
@@ -131,10 +127,8 @@ export async function extractTasksForToday(day = todayStr()): Promise<{ added: n
 
 /** 报告时点：提炼当日任务落到次日；昨日已完成的同名任务不再复活 */
 export async function seedNextDayTasks(day: string): Promise<number> {
-  const [from, to] = dayBounds(day)
-  const rows = getRawEventsRange(day, from, to)
-  const h = computeHighlights(rows)
-  const screen = rows.filter((r) => r.source === 'screen').slice(-10).map((r) => r.summary.slice(0, 60)).join(' | ')
+  const h = getDayHighlights(day)
+  const screen = recentScreenText(day)
   const ruleList: ExtractedTask[] = ruleCandidatesFromHighlights(h).map((t) => ({ title: t }))
   let candidates = ruleList
   const aiList = await aiExtractTasks({

@@ -3,7 +3,8 @@ import type { EnergyToday, PowerSample } from '../../../../shared/types'
 import { api } from '../api'
 import { useApp } from '../state'
 import { Icon, type ViewKey } from './TopBar'
-import {Hub} from './Hub'
+import {lazy,Suspense} from 'react'
+const Hub=lazy(()=>import('./Hub').then(m=>({default:m.Hub})))
 
 const watts=(value?:number|null)=>value==null?'—':value.toFixed(1)+' W'
 const pct=(value?:number|null)=>value==null?'—':Math.round(value)+'%'
@@ -76,7 +77,7 @@ function ProcessList({s}:{s:PowerSample|null}){
 
 export function EnergyPanel({go,compact=false}:{go:(v:ViewKey)=>void;compact?:boolean}){
   const stats=<EnergyStats compact={compact} go={go}/>
-  return compact?stats:<Hub>{stats}</Hub>
+  return compact?stats:<Suspense fallback={null}><Hub>{stats}</Hub></Suspense>
 }
 function EnergyStats({go,compact}:{go:(v:ViewKey)=>void;compact:boolean}){
   const {snap,refresh}=useApp()
