@@ -28,7 +28,7 @@ export function isDomainExcluded(domain: string): boolean {
 }
 
 export function isFolderExcluded(fullPath: string): boolean {
-  const p = norm(fullPath)
+  const p = norm(fullPath).replace(/\\/g, '/')
   if (!p) return false
   return getConfig().exclusions.folders.some((x) => {
     const n = norm(x).replace(/\\/g, '/')

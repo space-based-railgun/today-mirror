@@ -777,7 +777,7 @@ void app.whenReady()
   registerIpc()
   initCare(()=>win,refreshTrayMenu)
   if(!launchedByAutoStart&&!win)createWindow()
-  initMini(()=>win,openFromTray)
+  initMini(()=>win,openFromTray,()=>{refreshTrayMenu();notifyStateChange()})
   buildTray()
   audit('app:start', { version: APP_VERSION,pid:process.pid,autoStart:launchedByAutoStart,dpapi: cryptoRes.fallback ? 'fallback' : 'dpapi' })
 

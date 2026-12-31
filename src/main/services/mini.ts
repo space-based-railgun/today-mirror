@@ -11,6 +11,7 @@ import {dragPoint,miniLayout,orbSize,placeOrb,type MiniMode,type MiniState,type 
 import {quickAsk} from './quickAsk'
 import {local} from './localReply'
 import {idleWindow} from './idleWindow'
+import {Resident} from './resident'
 
 const key='CommandOrControl+Shift+Space'
 let mini:BrowserWindow|null=null,blocked=false,registered=false
@@ -21,7 +22,28 @@ let pin:Point|undefined, right=true,bottom=true
 let drag:{start:Point;origin:Point;moved:boolean}|undefined
 let busy=false,hideUntil=0
 const positionFile=()=>path.join(app.getPath('userData'),'orb-position.json')
-export function shortcutReady(){return registered}
+let stopping=false
+let changed:()=>void
+export function shortcutReady(){return registered||resident.shortcut}
+function toggle(){present(mode!=='closed'&&mini?.isFocused()?'closed':'menu')}
+const resident=new Resident({
+  move:p=>{pin=p;remember();syncResident()},
+  action:toggleKey=>{
+    if(blocked||stopping||!getConfig().orb)return
+    if(toggleKey){if(getConfig().quickKey!==false)toggle()}
+    else if(mode==='closed'&&canShowOrb())present('menu')
+  },
+  changed:()=>{if(!stopping){syncMini();changed()}}
+})
+function syncResident(){
+  if(!resident.running)return
+  let point:Point|null=null
+  if(!blocked&&mode==='closed'&&canShowOrb()){
+    const p=pin??savedPoint()
+    point=pin=placeOrb(p,screen.getDisplayNearestPoint({x:p.x+29,y:p.y+29}).workArea)
+  }
+  resident.sync(point,!blocked&&getConfig().quickKey!==false)
+}
 function savedPoint(){
   try{
     const p=JSON.parse(fs.readFileSync(positionFile(),'utf8'))
@@ -42,6 +64,7 @@ function position(){
   mini.setBounds(layout.bounds)
 }
 function refreshPosition(){
+  syncResident()
   if(!mini||blocked)return
   drag=undefined
   position()
@@ -55,7 +78,14 @@ export function resetOrb(){
 }
 function canShowOrb(){return getConfig().orb&&!isDndNow()&&Date.now()>=hideUntil}
 export function present(next:MiniMode='menu'){
-  if(blocked||!getConfig().wizardDone)return
+  if(blocked||stopping||!getConfig().wizardDone)return
+  if(next==='closed'&&resident.running){
+    drag=undefined;mode=next
+    mini?.webContents.send(IPC.mini)
+    mini?.hide()
+    syncResident()
+    return
+  }
   if(!mini){
     if(next==='closed'&&!getConfig().orb)return
     mini=new BrowserWindow({width:orbSize,height:orbSize,frame:false,
@@ -65,14 +95,15 @@ export function present(next:MiniMode='menu'){
         preload:path.join(__dirname,'../preload/index.js'),additionalArguments:['--mirror-mini']}})
     mini.webContents.setWindowOpenHandler(()=>({action:'deny'}))
     mini.webContents.on('will-navigate',e=>e.preventDefault())
-    mini.on('closed',()=>{mini=null;mode='closed';drag=undefined})
+    mini.on('closed',()=>{mini=null;mode='closed';drag=undefined;if(!stopping)syncResident()})
     const panel=mini
-    idleWindow(panel,()=>mini===panel&&mode==='closed'&&!busy&&!getConfig().orb,()=>panel.destroy())
+    idleWindow(panel,()=>mini===panel&&mode==='closed'&&!busy&&(!getConfig().orb||resident.running),()=>panel.destroy())
     mini.on('blur',()=>{if(mode==='menu'&&!blocked)present('closed')})
     if(process.env.VITE_DEV_SERVER_URL&&!app.isPackaged)void mini.loadURL(process.env.VITE_DEV_SERVER_URL+'#mini')
     else void mini.loadFile(path.join(__dirname,'../renderer/index.html'),{hash:'mini'})
   }
   drag=undefined;mode=next
+  syncResident()
   position()
   mini.webContents.send(IPC.mini)
   if(next!=='closed'){mini.show();mini.focus()}
@@ -80,17 +111,20 @@ export function present(next:MiniMode='menu'){
   else mini.hide()
 }
 export function syncMini(){
+  if(stopping)return
   const cfg=getConfig()
-  const enabled=cfg.wizardDone&&cfg.quickKey!==false
-  if(enabled&&!registered)try{registered=globalShortcut.register(key,()=>present(mode!=='closed'&&mini?.isFocused()?'closed':'menu'))}catch{}
+  resident.enable(!!(cfg.wizardDone&&cfg.orb))
+  const enabled=cfg.wizardDone&&cfg.quickKey!==false&&!resident.running
+  if(enabled&&!registered)try{registered=globalShortcut.register(key,toggle)}catch{}
   if(!enabled&&registered){globalShortcut.unregister(key);registered=false}
+  syncResident()
   if(!cfg.wizardDone){mini?.destroy();return}
   if(mode==='closed'&&(cfg.orb||mini))present('closed')
   else mini?.webContents.send(IPC.mini)
 }
 export function blockMini(on:boolean){
   blocked=on
-  if(on){mode='closed';drag=undefined;mini?.hide()}
+  if(on){mode='closed';drag=undefined;mini?.hide();syncResident()}
   else syncMini()
 }
 function moveOrb(action:string){
@@ -125,7 +159,7 @@ export async function desktopTool(tool:string){
   try{
     if(tool==='clip'){
       hideUntil=Date.now()+6000
-      if(mini)present('closed')
+      if(mini||resident.running)present('closed')
       await new Promise(resolve=>setTimeout(resolve,220))
       if(blocked)return false
       await shell.openExternal('ms-screenclip:')
@@ -145,8 +179,8 @@ async function answer(kind:string,q:string){
   const data=await local(instruction+' 输出对象仅含 answer 字符串。',{text:q})
   return typeof data?.answer==='string'?data.answer.trim().slice(0,4000):''
 }
-export function initMini(window:()=>BrowserWindow|null,navigate:(target:MiniTarget)=>void){
-  main=window;route=navigate
+export function initMini(window:()=>BrowserWindow|null,navigate:(target:MiniTarget)=>void,notify:()=>void){
+  main=window;route=navigate;changed=notify
   const allowed=(e:Electron.IpcMainInvokeEvent|Electron.IpcMainEvent)=>!blocked&&!!mini&&e.sender===mini.webContents&&e.senderFrame===mini.webContents.mainFrame&&getConfig().wizardDone
   ipcMain.on(IPC.orbMotion,(e,a)=>{if(allowed(e)&&['press','move','release','cancel'].includes(a))moveOrb(a)})
   ipcMain.handle(IPC.mini,async(e,action:string,value?:string)=>{
@@ -185,12 +219,15 @@ export function initMini(window:()=>BrowserWindow|null,navigate:(target:MiniTarg
   screen.on('display-metrics-changed',refreshPosition)
   syncMini()
   timer=setInterval(()=>{
+    if(resident.running){syncResident();return}
     if(blocked||!mini||!getConfig().orb||mode!=='closed'||drag)return
     if(!canShowOrb())mini.hide()
     else if(!mini.isVisible())mini.showInactive()
   },2500)
 }
 export function stopMini(){
+  stopping=true
+  resident.stop()
   clearInterval(timer)
   if(registered)globalShortcut.unregister(key)
   mini?.destroy()

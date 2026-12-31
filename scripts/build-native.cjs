@@ -39,3 +39,5 @@ try {
 } finally {
   rmSync(apps, {force:true})
 }
+require('./build-resident.cjs')
+require('./build-files.cjs')
