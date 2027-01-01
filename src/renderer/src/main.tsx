@@ -10,6 +10,7 @@ import './styles/focus.css'
 import './styles/refresh.css'
 import './styles/daily.css'
 import './styles/pilot.css'
+import './styles/capture.css'
 import './styles/light.css'
 
 import './styles/find.css'

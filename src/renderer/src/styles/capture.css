@@ -1,0 +1,25 @@
+/* Shared by dashboard review, briefing history and the lazy memo page. */
+.capture {margin:auto;background:var(--panel);color:var(--text);border:1px solid #ffffff20;border-radius:18px;width:min(720px,90vw);max-height:88vh;box-shadow:0 24px 90px #0008}
+.capture::backdrop {background:#060a10b8}
+.capture[open] {display:flex;flex-direction:column}
+.capture header,.capture footer,.capture-line,.capture-model,.capture-notice {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.capture header,.capture footer {padding:18px 25px}
+.capture header {border-bottom:1px solid var(--border)}
+.capture footer {border-top:1px solid var(--border);background:#171e24}
+.capture-scroll {min-height:0;overflow:auto;padding:20px 25px}
+.capture-model {color:var(--cyan);font-size:13px}
+.capture-model small {margin-left:auto}
+.capture .memo-tabs {margin:18px 0 12px}
+.capture textarea,.capture-explain {width:100%;background:#10171d;color:var(--dim);font:inherit;padding:12px 14px;line-height:1.7;border:1px solid var(--border);border-radius:10px}
+.capture textarea {resize:vertical;height:105px;min-height:70px;color:var(--text)}
+.capture-line {margin-top:12px}
+.capture .primary:not(:disabled) {background:#77e3c2;color:#102824}
+.capture footer label input {margin-right:6px}
+.capture-hint,.capture-notice {margin:14px 0 0;color:var(--cyan);font-size:13px}
+.capture-notice {margin:0 0 12px;padding:8px 16px;border-radius:10px;background:var(--cyan-soft)}
+.capture-row {display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px;margin-top:12px;padding:12px 15px;background:#ffffff05;border:1px solid var(--border);border-radius:10px}
+.capture input[type=checkbox] {accent-color:var(--cyan);width:16px;height:16px;vertical-align:middle;cursor:pointer}
+.capture-row input[type=checkbox] {margin-top:3px}
+.capture-row input:not([type]) {margin-top:4px;width:100%;font-size:15px}
+.capture-row p {white-space:pre-wrap;user-select:text;margin-top:6px;max-height:106px;overflow:auto}
+.capture footer label {font-size:13px;cursor:pointer}

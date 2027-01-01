@@ -32,8 +32,23 @@
 .dayempty{display:grid;gap:7px;margin-top:20px;padding:26px 10px;border-top:1px solid var(--border);font-size:15px}
 .dayfoot,.dayundo{margin-top:8px;font-size:13px;color:var(--cyan)}
 .dayundo span{font-size:13px}
-.review-note .capture-scroll>input{display:block;width:100%;margin:18px 0 12px;padding:11px;font-size:16px;color:var(--text)}
-.review-note .capture-scroll textarea{height:40vh;min-height:170px;font-size:14px;line-height:1.85}
+.capture.review-note{width:min(780px,92vw);max-height:92vh;padding:0;background:#1a2228;overflow:hidden}
+.review-note header,.review-note footer{flex:none;flex-wrap:wrap;padding:16px 24px}
+.review-note header h2{font-size:20px;line-height:1.4;margin:0;color:var(--text)}
+.review-note footer small{color:var(--dim);font-size:13px;flex:1 1 220px}
+.review-note .daytabs{flex-wrap:wrap}
+.review-note .capture-scroll>:is(input,textarea){display:block;width:100%;padding:12px 16px;background:var(--field,#10171d);color:var(--text);border:1px solid var(--border);border-radius:10px}
+.review-note .capture-scroll>input{margin:16px 0 12px;font-size:16px;font-weight:600}
+.review-note .capture-scroll textarea{height:clamp(180px,calc(86vh - 280px),520px);font-size:15px;line-height:1.8;resize:vertical}
+.review-note .capture-scroll>:is(input,textarea):focus{outline:2px solid var(--border-strong);outline-offset:1px}
+.review-note .digest-tip{margin-top:12px;overflow-wrap:anywhere}
+.review-note [role=alert]{margin-top:10px;color:var(--bad)}
+.light .review-note .daytabs .digest-start{background:var(--violet-soft);color:var(--violet)}
+.app-shell .review-note button.save-review:enabled{background:#7ae5c3;color:#0d2923;transition:none;font-weight:600}
+.light .app-shell .review-note .save-review:enabled{background:#086653;color:white}
+.review-note .daytabs button.digest-start{background:#39324d;padding-inline:12px}
+.light .app-shell .review-note .daytabs button.digest-start{background:var(--violet-soft)}
+@media(max-height:750px){.review-note .capture-scroll{padding:12px 20px}.review-note header,.review-note footer{padding:12px 20px}}
 .repeat-row{margin-top:15px;background:#121a1f77;padding:9px 10px;flex-wrap:wrap;border-radius:10px}
 .repeat-row input{width:63px}
 .repeat-row label{font-size:13px;color:var(--dim)}

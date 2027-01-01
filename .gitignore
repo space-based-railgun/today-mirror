@@ -1,5 +1,6 @@
 node_modules/
 native/bin/
+native/service/target/
 out/
 dist/
 *.local

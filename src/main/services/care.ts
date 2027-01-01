@@ -12,6 +12,7 @@ import {tool} from './hub'
 
 let pins=[...defaultPins]
 let until=0,hold:number|undefined,expiry:ReturnType<typeof setTimeout>|undefined
+export function keepingAwake(){return hold!==undefined}
 let changed=()=>{}
 let generation=0
 const targets=new Map<string,{file:string;size:number;modified:number}>()

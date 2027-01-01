@@ -46,6 +46,7 @@ import {initMini,stopMini,syncMini,blockMini,shortcutReady,present,resetOrb,desk
 import type {MiniTarget} from '../../shared/mini'
 import {undoPlan} from './services/store'
 import { Updater } from './services/updater'
+import {drainService,handover,ocrOnce} from './services/background'
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -64,7 +65,8 @@ const launchedByAutoStart = process.argv.includes(AUTO_START_FLAG)
 if(process.platform==='win32'&&!process.argv.includes('--mirror-gpu'))app.disableHardwareAcceleration()
 else app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
 
-const gotLock = app.requestSingleInstanceLock()
+const sampling=app.isPackaged&&process.argv.includes('--mirror-ocr-once')
+const gotLock = sampling||app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
 } else {
@@ -707,6 +709,11 @@ void app.whenReady()
   .then(async () => {
     try {
       if(!gotLock)return
+      if(sampling){
+        setTimeout(()=>app.exit(1),48000)
+        try{await ocrOnce(app.getPath('userData'));app.exit(0)}catch{app.exit(1)}
+        return
+      }
       const newer=isDev?null:updater.redirect()
       if(newer){
         app.relaunch({execPath:newer,args:launchedByAutoStart?[AUTO_START_FLAG]:[]})
@@ -714,14 +721,18 @@ void app.whenReady()
         return
       }
       app.setAppUserModelId('com.todaymirror.prototype')
+  drainService()
   const userData = app.getPath('userData')
   initAudit(userData)
   const cryptoRes = initCrypto(userData)
   if (cryptoRes.fallback) audit('crypto:dpapi-fallback', {})
   initConfig(userData)
+  syncAutoStartState()
+  const canRelease=()=>!quitting&&!win&&!trayTarget&&!alertActive&&
+    !['checking','downloading','verifying','extracting','restarting'].includes(updater.state.phase)
+  if(launchedByAutoStart&&await handover(defaultUserDataDir,canRelease,true))return
   updater.start()
   openStore(userData)
-  syncAutoStartState()
   connectCapture(()=>{if(win&&!win.isDestroyed())win.webContents.send(IPC.memoIncoming)})
   void resumeAgent().catch(()=>audit('memo:agent-unavailable',{}))
   syncBridge(defaultUserDataDir)
@@ -754,7 +765,7 @@ void app.whenReady()
     }
     updateTray()
   })
-  startScheduler(() => manager?.sync())
+  startScheduler(() => manager?.sync(),userData)
   // L1：上次退出前未送达的证据回写，启动后自动补交
   void flushOutbox()
   // 晨间简报：解锁/唤醒时推送（05:00–12:00，每天一次）
@@ -776,9 +787,19 @@ void app.whenReady()
   syncNotifications()
   registerIpc()
   initCare(()=>win,refreshTrayMenu)
-  if(!launchedByAutoStart&&!win)createWindow()
+  const route=process.argv.find(a=>a.startsWith('--mirror-open='))?.split('=')[1]??''
+  const panel=['menu','note','ask','summary','translate'].includes(route)
+  if(!launchedByAutoStart&&!win&&!panel)createWindow()
   initMini(()=>win,openFromTray,()=>{refreshTrayMenu();notifyStateChange()})
   buildTray()
+  if(panel)present(route as Exclude<import('../../shared/mini').MiniMode,'closed'>)
+  if(['find','assistant','inbox','report','settings','energy','memo'].includes(route))openFromTray(route as MiniTarget)
+  if(route==='reset')resetOrb()
+  if(route==='digest')void generateReport(todayStr()).then(()=>pushRemindersNow())
+  if(['clip','captions','paint'].includes(route))void desktopTool(route)
+  // Only take over after the existing renderer idle protocol has safely
+  // discarded every window. Never discard a minimised page or an editor.
+  setInterval(()=>{if(canRelease())void handover(defaultUserDataDir,canRelease,false)},5000).unref()
   audit('app:start', { version: APP_VERSION,pid:process.pid,autoStart:launchedByAutoStart,dpapi: cryptoRes.fallback ? 'fallback' : 'dpapi' })
 
   if (isCryptoFallback()) {
@@ -799,6 +820,7 @@ void app.whenReady()
 
 app.on('before-quit', () => {
   quitting = true
+  if(sampling)return
   stopMini()
   updater.stop()
   if(!gotLock)return

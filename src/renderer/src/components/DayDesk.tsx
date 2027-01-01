@@ -171,8 +171,8 @@ function Review({close,read}:{close:()=>void;read:(id:string)=>void}){
       close();read(id)
     }catch{hint('保存失败，请重试。');wait(false)}
   }
-  return <dialog ref={ref} className="capture review-note" onCancel={e=>{e.preventDefault();cancel()}}>
-    <header><h2>工作复盘</h2><button disabled={busy} onClick={cancel}>关闭</button></header>
+  return <dialog ref={ref} aria-labelledby="review-heading" className="capture review-note" onCancel={e=>{e.preventDefault();cancel()}}>
+    <header><h2 id="review-heading">工作复盘</h2><button disabled={busy} onClick={cancel}>关闭</button></header>
     <div className="capture-scroll">
       <div className="daytabs">{([1,7] as const).map(n=><button key={n} disabled={busy||writing} aria-pressed={range===n} onClick={()=>{verify(false);show('');choose(n)}}>{n===1?'今天':'近七天'}</button>)}
         {snap?.config.ai?.enabled&&<button className="digest-start" disabled={busy||writing||!draft?.body.trim()} onClick={()=>void digest()}>{writing?'本机提炼中…':'✦ AI 提炼汇报'}</button>}</div>

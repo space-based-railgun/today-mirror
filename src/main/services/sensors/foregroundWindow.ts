@@ -24,6 +24,9 @@ interface FgLine {
 const IDLE_THRESHOLD_SEC = 300
 
 export class ForegroundSensor {
+  private remote=false
+  control?: (enabled:boolean)=>void
+  frame(line:string){if(this.remote)this.accept(line)}
   private child: ChildProcess | null = null
   private retry: NodeJS.Timeout | null = null
   private counting = false
@@ -35,11 +38,12 @@ export class ForegroundSensor {
   ) {}
 
   get running(): boolean {
-    return !!this.child || !!this.retry
+    return this.remote || !!this.child || !!this.retry
   }
 
   start(): void {
     if (this.running) return
+    if(this.control){this.remote=true;this.control(true);return}
     const exe = path.join(app.getAppPath(), 'native', 'bin', 'foreground.exe')
     this.launch(existsSync(exe) ? exe : null, 0)
   }
@@ -105,6 +109,7 @@ export class ForegroundSensor {
   }
 
   stop(): void {
+    if(this.remote){this.remote=false;this.control?.(false)}
     if (this.retry) clearTimeout(this.retry)
     this.retry = null
     const child = this.child

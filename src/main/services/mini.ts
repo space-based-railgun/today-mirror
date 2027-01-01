@@ -46,12 +46,27 @@ function syncResident(){
 }
 function savedPoint(){
   try{
+    const file=path.join(app.getPath('userData'),'orb-physical.json')
+    const raw=JSON.parse(fs.readFileSync(file,'utf8'))
+    if(Number.isSafeInteger(raw.x)&&Number.isSafeInteger(raw.y)){
+      const dip=screen.screenToDipPoint({x:raw.x,y:raw.y})
+      fs.writeFileSync(positionFile(),JSON.stringify(dip))
+      fs.unlinkSync(file)
+      return dip
+    }
+  }catch{}
+  try{
     const p=JSON.parse(fs.readFileSync(positionFile(),'utf8'))
     if(Number.isSafeInteger(p.x)&&Number.isSafeInteger(p.y))return {x:p.x,y:p.y}
   }catch{}
   const a=screen.getPrimaryDisplay().workArea
   return {x:a.x+a.width-90,y:a.y+a.height-100}
 }
+export function serviceOrb(){
+  const p=pin??savedPoint()
+  return {...screen.dipToScreenPoint(p),size:Math.round(orbSize*screen.getDisplayNearestPoint(p).scaleFactor),hideUntil}
+}
+export function serviceIdle(){return !busy&&!mini&&mode==='closed'}
 function remember(){
   try{fs.writeFileSync(positionFile(),JSON.stringify(pin))}catch{}
 }

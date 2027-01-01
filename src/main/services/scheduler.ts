@@ -17,6 +17,8 @@ import { setFocusMode, petSleepNudge } from './petBridge'
 import { pickTop3Tasks, autoStaleSweep, setTaskRemind } from './tasks'
 import { flushOutbox } from './taskBridge'
 import { syncNotifications } from './notifications'
+import fs from 'node:fs'
+import path from 'node:path'
 
 const flags = {
   reportDay: '',
@@ -360,14 +362,41 @@ function periodicReminders(day: string): void {
   } catch { /* 忽略 */ }
 }
 
-export function startScheduler(onDayChange: () => void): void {
+// Carry only today's run markers across UI / background handovers.
+let checkpoint='',previous=''
+export function initClock(dir:string):void{
+  checkpoint=path.join(dir,'schedule-day.json')
   lastDay = todayStr()
-  if (timer) clearInterval(timer)
-  timer = setInterval(tick, 20_000, onDayChange)
+  try{
+    const saved=JSON.parse(fs.readFileSync(checkpoint,'utf8'))
+    for(const key of Object.keys(flags) as (keyof typeof flags)[]){
+      if(saved[key]===lastDay)flags[key]=lastDay
+    }
+  }catch{}
+}
+function saveClock(){
+  const data=JSON.stringify(flags)
+  if(!checkpoint||data===previous)return
+  try{
+    fs.writeFileSync(checkpoint+'.tmp',data)
+    fs.renameSync(checkpoint+'.tmp',checkpoint)
+    previous=data
+  }catch{}
+}
+export function runTick(onDayChange:()=>void){
   tick(onDayChange)
+  saveClock()
+}
+export function startScheduler(onDayChange: () => void,dir?:string): void {
+  if(dir)initClock(dir)
+  else lastDay=todayStr()
+  if (timer) clearInterval(timer)
+  timer = setInterval(runTick, 20_000, onDayChange)
+  runTick(onDayChange)
 }
 
 export function stopScheduler(): void {
+  saveClock()
   if (timer) clearInterval(timer)
   timer = null
 }

@@ -38,6 +38,14 @@ export class SensorManager {
   private lastKeyTs = 0
   private locked = false
   private sleeping = false
+  nativeForeground(control:(enabled:boolean)=>void){
+    this.fg.control=control
+    return (line:string)=>this.fg.frame(line)
+  }
+  backgroundOcr(run:NonNullable<ScreenOcrSensor['delegate']>,firstSample:boolean){
+    this.ocr.firstSample=firstSample
+    this.ocr.delegate=run
+  }
 
   setSessionState(change: {locked?: boolean; sleeping?: boolean}): void {
     const {locked,sleeping} = this
@@ -95,7 +103,7 @@ export class SensorManager {
     this.toggle(this.file, want('files'), 'files')
     this.toggle(this.browser, want('browser'), 'browser')
     this.toggle(this.syslog, want('syslog'), 'syslog')
-    this.toggle(this.clip, want('clipboard'), 'clipboard')
+    this.toggle(this.clip, interactive && want('clipboard'), 'clipboard')
     this.toggle(this.ocr, interactive && want('ocr'), 'ocr')
     // 能耗属于「系统资源观测」，跟总开关走，但有自己的独立开关（默认关）
     const wantEnergy = cfg.master && !paused && !this.sleeping && !!cfg.energy?.enabled

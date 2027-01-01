@@ -89,3 +89,14 @@ export function decryptField(stored: string | null | undefined): string {
 export function isCryptoFallback(): boolean {
   return usingFallback
 }
+
+// Only transfer to our packaged worker on an inherited anonymous pipe.
+// Never persist a second key or put it on the command line / environment.
+export function sessionKey():Buffer {
+  if (!masterKey || usingFallback) throw Error('加密服务未就绪')
+  return Buffer.from(masterKey)
+}
+export function resumeCrypto(key:Buffer):void {
+  if (masterKey || key.length!==32) throw Error('无效的后台会话')
+  masterKey=Buffer.from(key)
+}

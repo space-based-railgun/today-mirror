@@ -8,7 +8,7 @@ import type { UnifiedEvent } from '../../../../shared/types'
 import { sanitizeText } from '../sanitize'
 import { isAppExcluded, isTitleExcluded } from './exclusions'
 import { runPowerShell } from '../ps'
-import { getConfig } from '../config'
+import { getConfig,isPaused,isCategoryAllowed } from '../config'
 import { audit } from '../audit'
 
 const OCR_SCRIPT_TEMPLATE = `
@@ -43,6 +43,8 @@ try {
 `
 
 export class ScreenOcrSensor {
+  firstSample=true
+  delegate?: (fg:{proc:string;title:string;ts:number;idleSec?:number})=>Promise<UnifiedEvent|undefined>
   private timer: NodeJS.Timeout | null = null
   private _running = false
   private tmpDir = ''
@@ -56,14 +58,15 @@ export class ScreenOcrSensor {
     return this._running
   }
 
-  start(): void {
+  start(single=false): void {
     if (this._running) return
     this._running = true
     this.tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'today-mirror-ocr-'))
+    if(single)return
     const session = this.tmpDir
-    const tick = () => { if (this.tmpDir === session) this.runOnce() }
+    const tick = () => { if (this.tmpDir === session) void this.runOnce() }
     this.timer = setInterval(tick, Math.max(5, getConfig().ocrIntervalMin) * 60_000)
-    setTimeout(tick, 5000) // 启动后首采
+    if(this.firstSample)setTimeout(tick, 5000)
   }
 
   stop(): void {
@@ -75,17 +78,28 @@ export class ScreenOcrSensor {
     } catch { /* 忽略 */ }
   }
 
-  private runOnce(): void {
-    if (!this._running) return
+  async single():Promise<void>{
+    this.start(true)
+    try{await this.runOnce()}finally{this.stop()}
+  }
+
+  private async runOnce(): Promise<void> {
+    if (!this._running||isPaused()||!isCategoryAllowed('ocr')) return
     const session = this.tmpDir
     const fg = this.getForeground()
     if (fg) {
       if (isAppExcluded(fg.proc) || isTitleExcluded(fg.title)) return
       if ((fg.idleSec ?? 0) >= 300) return // 用户已离开，截静止画面没有意义
     }
+    if(this.delegate){
+      if(!fg||!fg.proc||Date.now()-fg.ts>15000)return
+      const event=await this.delegate(fg).catch(()=>undefined)
+      if(event&&this._running&&session===this.tmpDir&&!isPaused()&&isCategoryAllowed('ocr'))this.emit(event)
+      return
+    }
     // 原生分辨率采集：中文 OCR 对像素密度敏感，缩放会显著掉字
     const { width, height } = screen.getPrimaryDisplay().size
-    desktopCapturer
+    await desktopCapturer
       .getSources({ types: ['screen'], thumbnailSize: { width, height } })
       .then(async (sources) => {
         if (!this._running || session !== this.tmpDir || sources.length === 0) return
